@@ -1,24 +1,61 @@
 import UIKit
 
-final class RouteSearchViewController: UIViewController, UITextFieldDelegate {
-    private let scrollView = UIScrollView()
+final class RouteSearchViewController: UIViewController, UITextFieldDelegate, UITableViewDataSource, UITableViewDelegate {
+    private enum TopTab: Int {
+        case search = 0
+        case favorites = 1
+        case history = 2
+    }
+
+    private var activeTab: TopTab = .search
+    private var selectedTimeType: RouteTimeType = .departure
+    private var selectedSortOrder: RouteSortOrder = .fastest
+    private var useIC: Bool = true
+    private var selectedDate = Date()
+    private var isViaExpanded = false
+    private var isDatePickerVisible = false
+    private var isConditionExpanded = false
+
+    // Top JR-style navigation tab strip
+    private let topTabBar = UIView()
+    private var tabButtons: [UIButton] = []
+    private let tabIndicator = UIView()
+    private var indicatorLeadingConstraint: NSLayoutConstraint!
+    private let topTabSeparator = UIView()
+
+    // Search Form View
+    private let searchScrollView = UIScrollView()
     private let contentStack = UIStackView()
 
+    private let stationCard = UIView()
     private let fromField = UITextField()
-    private let toField = UITextField()
+    private let viaRowContainer = UIView()
     private let viaField = UITextField()
-    private let timeTypeControl = UISegmentedControl(items: ["出発", "到着", "始発", "終電"])
-    private let dateButton = UIButton(type: .system)
-    private let datePicker = UIDatePicker()
-    private let sortControl = UISegmentedControl(items: ["早い", "安い", "乗換少"])
-    private let icControl = UISegmentedControl(items: ["IC優先", "きっぷ"])
-    private let searchButton = UIButton(type: .system)
-    private let historyStack = UIStackView()
-    private let historyTitle = UILabel()
-    private let spinner = UIActivityIndicatorView(style: .white)
+    private let addViaButton = UIButton(type: .system)
+    private let toField = UITextField()
+    private let swapButton = UIButton(type: .system)
+    private let dotConnectorLine = UIView()
 
-    private var selectedDate = Date()
-    private var isDatePickerVisible = false
+    private let timeCard = UIView()
+    private var timeTypeButtons: [UIButton] = []
+    private let dateDisplayButton = UIButton(type: .system)
+    private let nowPillButton = UIButton(type: .system)
+    private let datePicker = UIDatePicker()
+
+    private let conditionCard = UIView()
+    private let conditionHeaderButton = UIButton(type: .system)
+    private let conditionDetailStack = UIStackView()
+    private let sortControl = UISegmentedControl(items: ["到着が早い", "料金が安い", "乗換が少ない"])
+    private let icControl = UISegmentedControl(items: ["ICカード優先", "きっぷ優先"])
+
+    private let searchButton = UIButton(type: .system)
+    private let searchSpinner = UIActivityIndicatorView(style: .white)
+
+    // Favorites & History table
+    private let listTableView = UITableView(frame: .zero, style: .plain)
+    private let listEmptyLabel = UILabel()
+    private let clearHistoryBarButton = UIButton(type: .system)
+
     private let dateFormatter: DateFormatter = {
         let df = DateFormatter()
         df.locale = Locale(identifier: "ja_JP")
@@ -30,217 +67,489 @@ final class RouteSearchViewController: UIViewController, UITextFieldDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "乗換案内"
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "現在時刻", style: .plain, target: self, action: #selector(resetToNow))
 
-        setupUI()
+        setupTopTabBar()
+        setupSearchForm()
+        setupListTable()
         applyTheme()
-        reloadHistory()
+        switchTab(to: .search, animated: false)
 
         NotificationCenter.default.addObserver(self, selector: #selector(applyTheme), name: Theme.didChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(reloadList), name: AppStore.favoritesDidChangeNotification, object: nil)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        reloadHistory()
+        listTableView.reloadData()
+        updateListEmptyState()
     }
 
-    private func setupUI() {
-        scrollView.keyboardDismissMode = .onDrag
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scrollView)
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let tabWidth = view.bounds.width / 3.0
+        indicatorLeadingConstraint.constant = CGFloat(activeTab.rawValue) * tabWidth
+    }
+
+    // MARK: - Top Tab Bar (Android fragment_route_search_navigation_bar style)
+    private func setupTopTabBar() {
+        topTabBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topTabBar)
+
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.distribution = .fillEqually
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        topTabBar.addSubview(stack)
+
+        let titles = ["経路検索", "よく見る検索", "検索履歴"]
+        for (idx, t) in titles.enumerated() {
+            let btn = UIButton(type: .system)
+            btn.setTitle(t, for: .normal)
+            btn.titleLabel?.font = UIFont.boldSystemFont(ofSize: 13)
+            btn.tag = idx
+            btn.addTarget(self, action: #selector(topTabTapped(_:)), for: .touchUpInside)
+            tabButtons.append(btn)
+            stack.addArrangedSubview(btn)
+        }
+
+        tabIndicator.translatesAutoresizingMaskIntoConstraints = false
+        tabIndicator.layer.cornerRadius = 1.5
+        topTabBar.addSubview(tabIndicator)
+
+        topTabSeparator.translatesAutoresizingMaskIntoConstraints = false
+        topTabBar.addSubview(topTabSeparator)
+
+        indicatorLeadingConstraint = tabIndicator.leadingAnchor.constraint(equalTo: topTabBar.leadingAnchor)
+
+        NSLayoutConstraint.activate([
+            topTabBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            topTabBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topTabBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topTabBar.heightAnchor.constraint(equalToConstant: 42),
+
+            stack.topAnchor.constraint(equalTo: topTabBar.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: topTabBar.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: topTabBar.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: topTabBar.bottomAnchor, constant: -3),
+
+            indicatorLeadingConstraint,
+            tabIndicator.bottomAnchor.constraint(equalTo: topTabBar.bottomAnchor, constant: -1),
+            tabIndicator.heightAnchor.constraint(equalToConstant: 3),
+            tabIndicator.widthAnchor.constraint(equalTo: topTabBar.widthAnchor, multiplier: 1.0 / 3.0),
+
+            topTabSeparator.leadingAnchor.constraint(equalTo: topTabBar.leadingAnchor),
+            topTabSeparator.trailingAnchor.constraint(equalTo: topTabBar.trailingAnchor),
+            topTabSeparator.bottomAnchor.constraint(equalTo: topTabBar.bottomAnchor),
+            topTabSeparator.heightAnchor.constraint(equalToConstant: 0.5)
+        ])
+    }
+
+    // MARK: - Search Form (Android JR East Card Layout)
+    private func setupSearchForm() {
+        searchScrollView.keyboardDismissMode = .onDrag
+        searchScrollView.alwaysBounceVertical = true
+        searchScrollView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(searchScrollView)
 
         contentStack.axis = .vertical
         contentStack.spacing = 12
         contentStack.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.addSubview(contentStack)
+        searchScrollView.addSubview(contentStack)
 
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            searchScrollView.topAnchor.constraint(equalTo: topTabBar.bottomAnchor),
+            searchScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            searchScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            searchScrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            contentStack.topAnchor.constraint(equalTo: scrollView.topAnchor, constant: 12),
-            contentStack.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: 12),
-            contentStack.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -12),
-            contentStack.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -24),
-            contentStack.widthAnchor.constraint(equalTo: scrollView.widthAnchor, constant: -24)
+            contentStack.topAnchor.constraint(equalTo: searchScrollView.topAnchor, constant: 12),
+            contentStack.leadingAnchor.constraint(equalTo: searchScrollView.leadingAnchor, constant: 12),
+            contentStack.trailingAnchor.constraint(equalTo: searchScrollView.trailingAnchor, constant: -12),
+            contentStack.bottomAnchor.constraint(equalTo: searchScrollView.bottomAnchor, constant: -24),
+            contentStack.widthAnchor.constraint(equalTo: searchScrollView.widthAnchor, constant: -24)
         ])
 
-        // Station Input Card
-        let inputCard = makeCard()
-        let inputRow = UIStackView()
-        inputRow.axis = .horizontal
-        inputRow.spacing = 8
-        inputRow.alignment = .center
-        inputRow.translatesAutoresizingMaskIntoConstraints = false
-        inputCard.addSubview(inputRow)
+        buildStationCard()
+        buildTimeCard()
+        buildConditionCard()
+        buildSearchButton()
+    }
 
-        let fieldsStack = UIStackView()
-        fieldsStack.axis = .vertical
-        fieldsStack.spacing = 8
+    private func buildStationCard() {
+        styleCard(stationCard)
 
-        configureField(fromField, placeholder: "出発駅（例: 新宿）", tag: 1)
-        configureField(toField, placeholder: "到着駅（例: 東京）", tag: 2)
-        configureField(viaField, placeholder: "経由駅（任意）", tag: 3)
+        let cardVStack = UIStackView()
+        cardVStack.axis = .vertical
+        cardVStack.spacing = 0
+        cardVStack.translatesAutoresizingMaskIntoConstraints = false
+        stationCard.addSubview(cardVStack)
 
-        fieldsStack.addArrangedSubview(makeFieldRow(label: "出発", field: fromField, pickTag: 1))
-        fieldsStack.addArrangedSubview(makeFieldRow(label: "到着", field: toField, pickTag: 2))
-        fieldsStack.addArrangedSubview(makeFieldRow(label: "経由", field: viaField, pickTag: 3))
+        // Left vertical connector line behind the station dots
+        dotConnectorLine.translatesAutoresizingMaskIntoConstraints = false
+        stationCard.addSubview(dotConnectorLine)
+        stationCard.sendSubviewToBack(dotConnectorLine)
 
-        let swapBtn = UIButton(type: .system)
-        swapBtn.setTitle("⇅", for: .normal)
-        swapBtn.titleLabel?.font = UIFont.boldSystemFont(ofSize: 20)
-        swapBtn.layer.cornerRadius = 18
-        swapBtn.widthAnchor.constraint(equalToConstant: 36).isActive = true
-        swapBtn.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        swapBtn.addTarget(self, action: #selector(swapStations), for: .touchUpInside)
-        swapBtn.tag = 999
+        let fromRow = makeStationRow(dotColor: Theme.jrPrimary, isHollowDot: false, tagLabel: "出発", field: fromField, placeholder: "出発地を入力（例: 新宿）", pickTag: 1, showRightSwapSpacer: true)
+        let sep1 = makeDivider(leading: 36)
 
-        inputRow.addArrangedSubview(fieldsStack)
-        inputRow.addArrangedSubview(swapBtn)
+        // Collapsible Via Row
+        viaRowContainer.isHidden = true
+        let viaStack = UIStackView()
+        viaStack.axis = .vertical
+        viaStack.translatesAutoresizingMaskIntoConstraints = false
+        viaRowContainer.addSubview(viaStack)
+        let viaInner = makeStationRow(dotColor: Theme.jrPrimaryAccent, isHollowDot: true, tagLabel: "経由", field: viaField, placeholder: "経由駅を入力", pickTag: 3, showRightSwapSpacer: true)
+        viaStack.addArrangedSubview(viaInner)
+        viaStack.addArrangedSubview(makeDivider(leading: 36))
+        NSLayoutConstraint.activate([
+            viaStack.topAnchor.constraint(equalTo: viaRowContainer.topAnchor),
+            viaStack.leadingAnchor.constraint(equalTo: viaRowContainer.leadingAnchor),
+            viaStack.trailingAnchor.constraint(equalTo: viaRowContainer.trailingAnchor),
+            viaStack.bottomAnchor.constraint(equalTo: viaRowContainer.bottomAnchor)
+        ])
+
+        let toRow = makeStationRow(dotColor: Theme.jrSlate, isHollowDot: false, tagLabel: "到着", field: toField, placeholder: "到着地を入力（例: 東京）", pickTag: 2, showRightSwapSpacer: true)
+        let sep2 = makeDivider(leading: 12)
+
+        // Add/Remove Via toggle footer inside station card
+        addViaButton.setTitle("＋ 経由駅を追加", for: .normal)
+        addViaButton.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+        addViaButton.contentHorizontalAlignment = .left
+        addViaButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+        addViaButton.addTarget(self, action: #selector(toggleViaField), for: .touchUpInside)
+
+        cardVStack.addArrangedSubview(fromRow)
+        cardVStack.addArrangedSubview(sep1)
+        cardVStack.addArrangedSubview(viaRowContainer)
+        cardVStack.addArrangedSubview(toRow)
+        cardVStack.addArrangedSubview(sep2)
+        cardVStack.addArrangedSubview(addViaButton)
+
+        // Circular swap button floating on the right side
+        swapButton.setTitle("⇅", for: .normal)
+        swapButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 18)
+        swapButton.layer.cornerRadius = 18
+        swapButton.layer.borderWidth = 1
+        swapButton.translatesAutoresizingMaskIntoConstraints = false
+        swapButton.addTarget(self, action: #selector(swapStations), for: .touchUpInside)
+        stationCard.addSubview(swapButton)
 
         NSLayoutConstraint.activate([
-            inputRow.topAnchor.constraint(equalTo: inputCard.topAnchor, constant: 10),
-            inputRow.leadingAnchor.constraint(equalTo: inputCard.leadingAnchor, constant: 10),
-            inputRow.trailingAnchor.constraint(equalTo: inputCard.trailingAnchor, constant: -10),
-            inputRow.bottomAnchor.constraint(equalTo: inputCard.bottomAnchor, constant: -10)
+            cardVStack.topAnchor.constraint(equalTo: stationCard.topAnchor, constant: 4),
+            cardVStack.leadingAnchor.constraint(equalTo: stationCard.leadingAnchor),
+            cardVStack.trailingAnchor.constraint(equalTo: stationCard.trailingAnchor),
+            cardVStack.bottomAnchor.constraint(equalTo: stationCard.bottomAnchor),
+
+            dotConnectorLine.leadingAnchor.constraint(equalTo: stationCard.leadingAnchor, constant: 18),
+            dotConnectorLine.topAnchor.constraint(equalTo: fromRow.centerYAnchor),
+            dotConnectorLine.bottomAnchor.constraint(equalTo: toRow.centerYAnchor),
+            dotConnectorLine.widthAnchor.constraint(equalToConstant: 2),
+
+            swapButton.trailingAnchor.constraint(equalTo: stationCard.trailingAnchor, constant: -10),
+            swapButton.centerYAnchor.constraint(equalTo: fromRow.bottomAnchor),
+            swapButton.widthAnchor.constraint(equalToConstant: 36),
+            swapButton.heightAnchor.constraint(equalToConstant: 36)
         ])
-        contentStack.addArrangedSubview(inputCard)
 
-        // Options Card
-        let optCard = makeCard()
-        let optStack = UIStackView()
-        optStack.axis = .vertical
-        optStack.spacing = 10
-        optStack.translatesAutoresizingMaskIntoConstraints = false
-        optCard.addSubview(optStack)
+        contentStack.addArrangedSubview(stationCard)
+    }
 
-        timeTypeControl.selectedSegmentIndex = 0
-        optStack.addArrangedSubview(timeTypeControl)
+    private func makeStationRow(dotColor: UIColor, isHollowDot: Bool, tagLabel: String, field: UITextField, placeholder: String, pickTag: Int, showRightSwapSpacer: Bool) -> UIView {
+        let row = UIView()
+        row.heightAnchor.constraint(equalToConstant: 50).isActive = true
 
-        dateButton.contentHorizontalAlignment = .left
-        dateButton.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .medium)
-        dateButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        dateButton.layer.cornerRadius = 6
-        dateButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
-        dateButton.addTarget(self, action: #selector(toggleDatePicker), for: .touchUpInside)
-        updateDateButtonTitle()
-        optStack.addArrangedSubview(dateButton)
+        let dot = UIView()
+        dot.layer.cornerRadius = 5
+        if isHollowDot {
+            dot.backgroundColor = Theme.surface
+            dot.layer.borderWidth = 2
+            dot.layer.borderColor = dotColor.cgColor
+        } else {
+            dot.backgroundColor = dotColor
+        }
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.tag = isHollowDot ? 701 : 702
+
+        let lbl = UILabel()
+        lbl.text = tagLabel
+        lbl.font = UIFont.boldSystemFont(ofSize: 11)
+        lbl.translatesAutoresizingMaskIntoConstraints = false
+        lbl.tag = 600
+
+        field.placeholder = placeholder
+        field.font = UIFont.systemFont(ofSize: 16, weight: .medium)
+        field.borderStyle = .none
+        field.clearButtonMode = .whileEditing
+        field.returnKeyType = pickTag == 2 ? .search : .next
+        field.delegate = self
+        field.tag = pickTag
+        field.translatesAutoresizingMaskIntoConstraints = false
+
+        let pickBtn = UIButton(type: .system)
+        pickBtn.setTitle("駅一覧", for: .normal)
+        pickBtn.titleLabel?.font = UIFont.boldSystemFont(ofSize: 11)
+        pickBtn.layer.cornerRadius = 11
+        pickBtn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 7, bottom: 4, right: 7)
+        pickBtn.tag = pickTag
+        pickBtn.addTarget(self, action: #selector(pickQuickStation(_:)), for: .touchUpInside)
+        pickBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(dot)
+        row.addSubview(lbl)
+        row.addSubview(field)
+        row.addSubview(pickBtn)
+
+        let rightInset: CGFloat = showRightSwapSpacer ? -52 : -12
+        NSLayoutConstraint.activate([
+            dot.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 14),
+            dot.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            dot.widthAnchor.constraint(equalToConstant: 10),
+            dot.heightAnchor.constraint(equalToConstant: 10),
+
+            lbl.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 10),
+            lbl.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            lbl.widthAnchor.constraint(equalToConstant: 26),
+
+            field.leadingAnchor.constraint(equalTo: lbl.trailingAnchor, constant: 4),
+            field.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            field.trailingAnchor.constraint(equalTo: pickBtn.leadingAnchor, constant: -6),
+            field.heightAnchor.constraint(equalToConstant: 40),
+
+            pickBtn.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: rightInset),
+            pickBtn.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+        ])
+        pickBtn.setContentHuggingPriority(.required, for: .horizontal)
+        pickBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return row
+    }
+
+    private func buildTimeCard() {
+        styleCard(timeCard)
+
+        let vStack = UIStackView()
+        vStack.axis = .vertical
+        vStack.spacing = 10
+        vStack.translatesAutoresizingMaskIntoConstraints = false
+        timeCard.addSubview(vStack)
+
+        // 4 pill buttons: 出発 / 到着 / 始発 / 終電
+        let pillRow = UIStackView()
+        pillRow.axis = .horizontal
+        pillRow.spacing = 6
+        pillRow.distribution = .fillEqually
+
+        let types: [RouteTimeType] = [.departure, .arrival, .firstTrain, .lastTrain]
+        for (idx, t) in types.enumerated() {
+            let btn = UIButton(type: .system)
+            btn.setTitle(t.title, for: .normal)
+            btn.titleLabel?.font = UIFont.boldSystemFont(ofSize: 13)
+            btn.layer.cornerRadius = 15
+            btn.layer.borderWidth = 1
+            btn.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            btn.tag = idx
+            btn.addTarget(self, action: #selector(timeTypeTapped(_:)), for: .touchUpInside)
+            timeTypeButtons.append(btn)
+            pillRow.addArrangedSubview(btn)
+        }
+        vStack.addArrangedSubview(pillRow)
+
+        // Date display row + 現在時刻 pill
+        let dateRow = UIStackView()
+        dateRow.axis = .horizontal
+        dateRow.spacing = 8
+        dateRow.alignment = .center
+
+        dateDisplayButton.contentHorizontalAlignment = .left
+        dateDisplayButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 15)
+        dateDisplayButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        dateDisplayButton.addTarget(self, action: #selector(toggleDatePicker), for: .touchUpInside)
+
+        nowPillButton.setTitle("現在時刻", for: .normal)
+        nowPillButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 12)
+        nowPillButton.layer.cornerRadius = 13
+        nowPillButton.layer.borderWidth = 1
+        nowPillButton.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
+        nowPillButton.setContentHuggingPriority(.required, for: .horizontal)
+        nowPillButton.addTarget(self, action: #selector(resetToNow), for: .touchUpInside)
+
+        dateRow.addArrangedSubview(dateDisplayButton)
+        dateRow.addArrangedSubview(nowPillButton)
+        vStack.addArrangedSubview(dateRow)
 
         datePicker.datePickerMode = .dateAndTime
         datePicker.locale = Locale(identifier: "ja_JP")
         datePicker.timeZone = TimeZone(identifier: "Asia/Tokyo")
         datePicker.isHidden = true
         datePicker.addTarget(self, action: #selector(dateChanged), for: .valueChanged)
-        optStack.addArrangedSubview(datePicker)
+        vStack.addArrangedSubview(datePicker)
 
-        let row2 = UIStackView()
-        row2.axis = .horizontal
-        row2.spacing = 8
-        row2.distribution = .fillEqually
+        NSLayoutConstraint.activate([
+            vStack.topAnchor.constraint(equalTo: timeCard.topAnchor, constant: 12),
+            vStack.leadingAnchor.constraint(equalTo: timeCard.leadingAnchor, constant: 12),
+            vStack.trailingAnchor.constraint(equalTo: timeCard.trailingAnchor, constant: -12),
+            vStack.bottomAnchor.constraint(equalTo: timeCard.bottomAnchor, constant: -12)
+        ])
+
+        updateDateButtonTitle()
+        contentStack.addArrangedSubview(timeCard)
+    }
+
+    private func buildConditionCard() {
+        styleCard(conditionCard)
+
+        let vStack = UIStackView()
+        vStack.axis = .vertical
+        vStack.spacing = 10
+        vStack.translatesAutoresizingMaskIntoConstraints = false
+        conditionCard.addSubview(vStack)
+
+        conditionHeaderButton.contentHorizontalAlignment = .left
+        conditionHeaderButton.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+        conditionHeaderButton.addTarget(self, action: #selector(toggleConditionSection), for: .touchUpInside)
+        vStack.addArrangedSubview(conditionHeaderButton)
+
+        conditionDetailStack.axis = .vertical
+        conditionDetailStack.spacing = 8
+        conditionDetailStack.isHidden = true
+
         sortControl.selectedSegmentIndex = 0
+        sortControl.addTarget(self, action: #selector(conditionChanged), for: .valueChanged)
         icControl.selectedSegmentIndex = 0
-        row2.addArrangedSubview(sortControl)
-        row2.addArrangedSubview(icControl)
-        optStack.addArrangedSubview(row2)
+        icControl.addTarget(self, action: #selector(conditionChanged), for: .valueChanged)
+
+        conditionDetailStack.addArrangedSubview(sortControl)
+        conditionDetailStack.addArrangedSubview(icControl)
+        vStack.addArrangedSubview(conditionDetailStack)
 
         NSLayoutConstraint.activate([
-            optStack.topAnchor.constraint(equalTo: optCard.topAnchor, constant: 10),
-            optStack.leadingAnchor.constraint(equalTo: optCard.leadingAnchor, constant: 10),
-            optStack.trailingAnchor.constraint(equalTo: optCard.trailingAnchor, constant: -10),
-            optStack.bottomAnchor.constraint(equalTo: optCard.bottomAnchor, constant: -10)
+            vStack.topAnchor.constraint(equalTo: conditionCard.topAnchor, constant: 10),
+            vStack.leadingAnchor.constraint(equalTo: conditionCard.leadingAnchor, constant: 12),
+            vStack.trailingAnchor.constraint(equalTo: conditionCard.trailingAnchor, constant: -12),
+            vStack.bottomAnchor.constraint(equalTo: conditionCard.bottomAnchor, constant: -10)
         ])
-        contentStack.addArrangedSubview(optCard)
 
-        // Search Button
-        searchButton.setTitle("経路を検索", for: .normal)
-        searchButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 16)
+        updateConditionHeaderTitle()
+        contentStack.addArrangedSubview(conditionCard)
+    }
+
+    private func buildSearchButton() {
+        searchButton.setTitle("検索する", for: .normal)
+        searchButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 17)
         searchButton.setTitleColor(.white, for: .normal)
-        searchButton.layer.cornerRadius = 10
-        searchButton.heightAnchor.constraint(equalToConstant: 46).isActive = true
+        searchButton.backgroundColor = Theme.jrPrimary
+        searchButton.layer.cornerRadius = 24
+        searchButton.layer.shadowColor = UIColor.black.cgColor
+        searchButton.layer.shadowOpacity = 0.14
+        searchButton.layer.shadowOffset = CGSize(width: 0, height: 3)
+        searchButton.layer.shadowRadius = 5
+        searchButton.heightAnchor.constraint(equalToConstant: 48).isActive = true
         searchButton.addTarget(self, action: #selector(performSearch), for: .touchUpInside)
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        spinner.hidesWhenStopped = true
-        searchButton.addSubview(spinner)
+
+        searchSpinner.translatesAutoresizingMaskIntoConstraints = false
+        searchSpinner.hidesWhenStopped = true
+        searchButton.addSubview(searchSpinner)
         NSLayoutConstraint.activate([
-            spinner.centerYAnchor.constraint(equalTo: searchButton.centerYAnchor),
-            spinner.trailingAnchor.constraint(equalTo: searchButton.trailingAnchor, constant: -16)
+            searchSpinner.centerYAnchor.constraint(equalTo: searchButton.centerYAnchor),
+            searchSpinner.trailingAnchor.constraint(equalTo: searchButton.trailingAnchor, constant: -20)
         ])
+
         contentStack.addArrangedSubview(searchButton)
-
-        // History Section
-        historyTitle.text = "最近の検索履歴"
-        historyTitle.font = UIFont.boldSystemFont(ofSize: 13)
-        contentStack.addArrangedSubview(historyTitle)
-
-        historyStack.axis = .vertical
-        historyStack.spacing = 8
-        contentStack.addArrangedSubview(historyStack)
     }
 
-    private func makeCard() -> UIView {
-        let v = UIView()
-        v.layer.cornerRadius = 10
-        v.layer.borderWidth = 1
-        v.tag = 500
-        return v
+    // MARK: - Favorites & History List
+    private func setupListTable() {
+        listTableView.translatesAutoresizingMaskIntoConstraints = false
+        listTableView.dataSource = self
+        listTableView.delegate = self
+        listTableView.separatorStyle = .none
+        listTableView.rowHeight = UITableView.automaticDimension
+        listTableView.estimatedRowHeight = 76
+        listTableView.isHidden = true
+        listTableView.register(RouteListCardCell.self, forCellReuseIdentifier: RouteListCardCell.reuseId)
+        view.addSubview(listTableView)
+
+        listEmptyLabel.textAlignment = .center
+        listEmptyLabel.numberOfLines = 0
+        listEmptyLabel.font = UIFont.systemFont(ofSize: 14)
+        listEmptyLabel.isHidden = true
+        listEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(listEmptyLabel)
+
+        NSLayoutConstraint.activate([
+            listTableView.topAnchor.constraint(equalTo: topTabBar.bottomAnchor),
+            listTableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            listTableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            listTableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            listEmptyLabel.centerXAnchor.constraint(equalTo: listTableView.centerXAnchor),
+            listEmptyLabel.centerYAnchor.constraint(equalTo: listTableView.centerYAnchor),
+            listEmptyLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            listEmptyLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24)
+        ])
     }
 
-    private func configureField(_ tf: UITextField, placeholder: String, tag: Int) {
-        tf.placeholder = placeholder
-        tf.font = UIFont.systemFont(ofSize: 15)
-        tf.borderStyle = .none
-        tf.layer.cornerRadius = 6
-        tf.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 8, height: 1))
-        tf.leftViewMode = .always
-        tf.clearButtonMode = .whileEditing
-        tf.returnKeyType = tag == 2 ? .search : .next
-        tf.delegate = self
-        tf.tag = tag
-        tf.heightAnchor.constraint(equalToConstant: 36).isActive = true
+    private func styleCard(_ card: UIView) {
+        card.layer.cornerRadius = 12
+        card.layer.borderWidth = 0.5
+        card.layer.shadowColor = UIColor.black.cgColor
+        card.layer.shadowOpacity = 0.05
+        card.layer.shadowOffset = CGSize(width: 0, height: 1)
+        card.layer.shadowRadius = 3
     }
 
-    private func makeFieldRow(label: String, field: UITextField, pickTag: Int) -> UIView {
-        let row = UIStackView()
-        row.axis = .horizontal
-        row.spacing = 6
-        row.alignment = .center
-
-        let lbl = UILabel()
-        lbl.text = label
-        lbl.font = UIFont.boldSystemFont(ofSize: 12)
-        lbl.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        lbl.tag = 600
-
-        let pickBtn = UIButton(type: .system)
-        pickBtn.setTitle("駅", for: .normal)
-        pickBtn.titleLabel?.font = UIFont.boldSystemFont(ofSize: 12)
-        pickBtn.layer.cornerRadius = 6
-        pickBtn.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        pickBtn.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        pickBtn.tag = pickTag
-        pickBtn.addTarget(self, action: #selector(pickQuickStation(_:)), for: .touchUpInside)
-
-        row.addArrangedSubview(lbl)
-        row.addArrangedSubview(field)
-        row.addArrangedSubview(pickBtn)
-        return row
+    private func makeDivider(leading: CGFloat) -> UIView {
+        let wrap = UIView()
+        wrap.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+        let line = UIView()
+        line.tag = 800
+        line.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(line)
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: leading),
+            line.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -12),
+            line.topAnchor.constraint(equalTo: wrap.topAnchor),
+            line.bottomAnchor.constraint(equalTo: wrap.bottomAnchor)
+        ])
+        return wrap
     }
 
+    // MARK: - Theme
     @objc private func applyTheme() {
-        view.backgroundColor = Theme.background
-        searchButton.backgroundColor = Theme.accent
-        timeTypeControl.tintColor = Theme.accent
-        sortControl.tintColor = Theme.accent
-        icControl.tintColor = Theme.accent
-        dateButton.backgroundColor = Theme.inputBackground
-        dateButton.setTitleColor(Theme.textPrimary, for: .normal)
-        historyTitle.textColor = Theme.textSecondary
+        let bgColor = Theme.isDark ? Theme.background : Theme.jrCardBg
+        view.backgroundColor = bgColor
+        searchScrollView.backgroundColor = bgColor
+        listTableView.backgroundColor = bgColor
+
+        topTabBar.backgroundColor = Theme.surface
+        tabIndicator.backgroundColor = Theme.jrPrimary
+        topTabSeparator.backgroundColor = Theme.separator
+        updateTopTabButtons()
+
+        for card in [stationCard, timeCard, conditionCard] {
+            card.backgroundColor = Theme.surface
+            card.layer.borderColor = Theme.separator.cgColor
+            recolorSubviews(in: card)
+        }
+
+        dotConnectorLine.backgroundColor = Theme.separator
+        swapButton.backgroundColor = Theme.surfaceSecondary
+        swapButton.layer.borderColor = Theme.separator.cgColor
+        swapButton.setTitleColor(Theme.isDark ? Theme.textPrimary : Theme.jrSlate, for: .normal)
+
+        addViaButton.setTitleColor(Theme.jrPrimary, for: .normal)
+        dateDisplayButton.setTitleColor(Theme.isDark ? Theme.textPrimary : Theme.jrSlate, for: .normal)
+        nowPillButton.backgroundColor = Theme.surfaceSecondary
+        nowPillButton.layer.borderColor = Theme.separator.cgColor
+        nowPillButton.setTitleColor(Theme.jrPrimary, for: .normal)
+
+        conditionHeaderButton.setTitleColor(Theme.textSecondary, for: .normal)
+        sortControl.tintColor = Theme.jrPrimary
+        icControl.tintColor = Theme.jrPrimary
+        searchButton.backgroundColor = Theme.jrPrimary
+        listEmptyLabel.textColor = Theme.textSecondary
 
         for tf in [fromField, toField, viaField] {
-            tf.backgroundColor = Theme.inputBackground
-            tf.textColor = Theme.textPrimary
+            tf.textColor = Theme.isDark ? Theme.textPrimary : Theme.jrSlate
             tf.attributedPlaceholder = NSAttributedString(
                 string: tf.placeholder ?? "",
                 attributes: [.foregroundColor: Theme.textSecondary]
@@ -248,33 +557,111 @@ final class RouteSearchViewController: UIViewController, UITextFieldDelegate {
             tf.keyboardAppearance = Theme.isDark ? .dark : .default
         }
 
-        for sub in contentStack.arrangedSubviews where sub.tag == 500 {
-            sub.backgroundColor = Theme.surface
-            sub.layer.borderColor = Theme.separator.cgColor
-            styleNestedSubviews(sub)
-        }
-        reloadHistory()
+        updateTimeTypePills()
+        listTableView.reloadData()
     }
 
-    private func styleNestedSubviews(_ view: UIView) {
+    private func recolorSubviews(in view: UIView) {
         for sub in view.subviews {
             if let lbl = sub as? UILabel, lbl.tag == 600 {
                 lbl.textColor = Theme.textSecondary
-            } else if let btn = sub as? UIButton, btn.tag == 999 {
-                btn.backgroundColor = Theme.surfaceSecondary
-                btn.setTitleColor(Theme.accent, for: .normal)
+            } else if sub.tag == 800 {
+                sub.backgroundColor = Theme.separator
+            } else if sub.tag == 701 {
+                sub.backgroundColor = Theme.surface
             } else if let btn = sub as? UIButton, (1...3).contains(btn.tag) {
                 btn.backgroundColor = Theme.surfaceSecondary
-                btn.setTitleColor(Theme.accent, for: .normal)
+                btn.setTitleColor(Theme.jrPrimary, for: .normal)
             }
-            styleNestedSubviews(sub)
+            recolorSubviews(in: sub)
         }
     }
 
-    @objc private func resetToNow() {
-        selectedDate = Date()
-        datePicker.date = selectedDate
-        updateDateButtonTitle()
+    private func updateTopTabButtons() {
+        for (idx, btn) in tabButtons.enumerated() {
+            let selected = (idx == activeTab.rawValue)
+            let unselectedColor = Theme.isDark ? Theme.textSecondary : Theme.jrSlate
+            btn.setTitleColor(selected ? Theme.jrPrimary : unselectedColor, for: .normal)
+        }
+    }
+
+    private func updateTimeTypePills() {
+        let types: [RouteTimeType] = [.departure, .arrival, .firstTrain, .lastTrain]
+        for (idx, btn) in timeTypeButtons.enumerated() {
+            let isSel = (types[idx] == selectedTimeType)
+            if isSel {
+                btn.backgroundColor = Theme.jrPrimary
+                btn.setTitleColor(.white, for: .normal)
+                btn.layer.borderColor = Theme.jrPrimary.cgColor
+            } else {
+                btn.backgroundColor = Theme.surfaceSecondary
+                btn.setTitleColor(Theme.isDark ? Theme.textPrimary : Theme.jrSlate, for: .normal)
+                btn.layer.borderColor = Theme.separator.cgColor
+            }
+        }
+    }
+
+    // MARK: - Actions
+    @objc private func topTabTapped(_ sender: UIButton) {
+        view.endEditing(true)
+        if let tab = TopTab(rawValue: sender.tag) {
+            switchTab(to: tab, animated: true)
+        }
+    }
+
+    private func switchTab(to tab: TopTab, animated: Bool) {
+        activeTab = tab
+        updateTopTabButtons()
+        let tabWidth = view.bounds.width / 3.0
+        indicatorLeadingConstraint.constant = CGFloat(tab.rawValue) * tabWidth
+        if animated {
+            UIView.animate(withDuration: 0.2) { self.topTabBar.layoutIfNeeded() }
+        }
+
+        let isSearch = (tab == .search)
+        searchScrollView.isHidden = !isSearch
+        listTableView.isHidden = isSearch
+
+        if tab == .history && !AppStore.shared.recentRoutes.isEmpty {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(title: "履歴削除", style: .plain, target: self, action: #selector(confirmClearHistory))
+        } else {
+            navigationItem.rightBarButtonItem = nil
+        }
+
+        if !isSearch {
+            listTableView.reloadData()
+        }
+        updateListEmptyState()
+    }
+
+    private func updateListEmptyState() {
+        guard activeTab != .search else {
+            listEmptyLabel.isHidden = true
+            return
+        }
+        if activeTab == .favorites {
+            let empty = AppStore.shared.favoriteRoutes.isEmpty
+            listEmptyLabel.isHidden = !empty
+            listEmptyLabel.text = "「よく見る検索」はまだ登録されていません。\n\n経路詳細画面の下部にある\n「このルートを登録」ボタンから追加できます。"
+        } else {
+            let empty = AppStore.shared.recentRoutes.isEmpty
+            listEmptyLabel.isHidden = !empty
+            listEmptyLabel.text = "検索履歴はまだありません。\n経路を検索するとここに自動保存されます。"
+        }
+    }
+
+    @objc private func reloadList() {
+        listTableView.reloadData()
+        updateListEmptyState()
+    }
+
+    @objc private func toggleViaField() {
+        isViaExpanded.toggle()
+        viaRowContainer.isHidden = !isViaExpanded
+        if !isViaExpanded {
+            viaField.text = ""
+        }
+        addViaButton.setTitle(isViaExpanded ? "－ 経由駅を閉じる" : "＋ 経由駅を追加", for: .normal)
     }
 
     @objc private func swapStations() {
@@ -283,10 +670,24 @@ final class RouteSearchViewController: UIViewController, UITextFieldDelegate {
         toField.text = tmp
     }
 
+    @objc private func timeTypeTapped(_ sender: UIButton) {
+        let types: [RouteTimeType] = [.departure, .arrival, .firstTrain, .lastTrain]
+        guard sender.tag >= 0 && sender.tag < types.count else { return }
+        selectedTimeType = types[sender.tag]
+        updateTimeTypePills()
+        updateDateButtonTitle()
+    }
+
     @objc private func toggleDatePicker() {
         view.endEditing(true)
         isDatePickerVisible.toggle()
         datePicker.isHidden = !isDatePickerVisible
+        updateDateButtonTitle()
+    }
+
+    @objc private func resetToNow() {
+        selectedDate = Date()
+        datePicker.date = selectedDate
         updateDateButtonTitle()
     }
 
@@ -297,13 +698,43 @@ final class RouteSearchViewController: UIViewController, UITextFieldDelegate {
 
     private func updateDateButtonTitle() {
         let arrow = isDatePickerVisible ? "▲" : "▼"
-        dateButton.setTitle("日時: \(dateFormatter.string(from: selectedDate))  \(arrow)", for: .normal)
+        let prefix: String
+        switch selectedTimeType {
+        case .firstTrain: prefix = "始発"
+        case .lastTrain: prefix = "終電"
+        case .arrival: prefix = "到着"
+        case .departure: prefix = "出発"
+        }
+        dateDisplayButton.setTitle("\(dateFormatter.string(from: selectedDate)) \(prefix)  \(arrow)", for: .normal)
+    }
+
+    @objc private func toggleConditionSection() {
+        view.endEditing(true)
+        isConditionExpanded.toggle()
+        conditionDetailStack.isHidden = !isConditionExpanded
+        updateConditionHeaderTitle()
+    }
+
+    @objc private func conditionChanged() {
+        switch sortControl.selectedSegmentIndex {
+        case 1: selectedSortOrder = .cheapest
+        case 2: selectedSortOrder = .fewestTransfers
+        default: selectedSortOrder = .fastest
+        }
+        useIC = (icControl.selectedSegmentIndex == 0)
+        updateConditionHeaderTitle()
+    }
+
+    private func updateConditionHeaderTitle() {
+        let icText = useIC ? "IC優先" : "きっぷ優先"
+        let arrow = isConditionExpanded ? "▲" : "▼"
+        conditionHeaderButton.setTitle("検索条件：\(selectedSortOrder.title) ・ \(icText)  \(arrow)", for: .normal)
     }
 
     @objc private func pickQuickStation(_ sender: UIButton) {
         view.endEditing(true)
         let targetField: UITextField = sender.tag == 1 ? fromField : (sender.tag == 2 ? toField : viaField)
-        let sheet = UIAlertController(title: "駅を選択", message: nil, preferredStyle: .actionSheet)
+        let sheet = UIAlertController(title: "駅を選択（My駅・主要駅）", message: nil, preferredStyle: .actionSheet)
 
         var candidates: [String] = AppStore.shared.myStations.map { $0.name }
         for st in AppStore.majorStations where !candidates.contains(st.name) {
@@ -322,6 +753,17 @@ final class RouteSearchViewController: UIViewController, UITextFieldDelegate {
         present(sheet, animated: true)
     }
 
+    @objc private func confirmClearHistory() {
+        let ac = UIAlertController(title: "検索履歴の削除", message: "すべての検索履歴を削除しますか？", preferredStyle: .alert)
+        ac.addAction(UIAlertAction(title: "削除", style: .destructive) { [weak self] _ in
+            AppStore.shared.clearHistory()
+            self?.navigationItem.rightBarButtonItem = nil
+            self?.reloadList()
+        })
+        ac.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        present(ac, animated: true)
+    }
+
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         if textField == fromField {
             toField.becomeFirstResponder()
@@ -334,55 +776,38 @@ final class RouteSearchViewController: UIViewController, UITextFieldDelegate {
         return true
     }
 
-    private func currentTimeType() -> RouteTimeType {
-        switch timeTypeControl.selectedSegmentIndex {
-        case 1: return .arrival
-        case 2: return .firstTrain
-        case 3: return .lastTrain
-        default: return .departure
-        }
-    }
-
-    private func currentSortOrder() -> RouteSortOrder {
-        switch sortControl.selectedSegmentIndex {
-        case 1: return .cheapest
-        case 2: return .fewestTransfers
-        default: return .fastest
-        }
-    }
-
     @objc private func performSearch() {
         view.endEditing(true)
         let from = (fromField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let to = (toField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let via = (viaField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let via = isViaExpanded ? (viaField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : ""
         guard !from.isEmpty, !to.isEmpty else {
-            showAlert(title: "入力不足", message: "出発駅と到着駅を入力してください。")
+            showAlert(title: "入力不足", message: "出発地と到着地を入力してください。")
             return
         }
         let query = RouteSearchQuery(
             from: from,
             to: to,
             via: via,
-            timeType: currentTimeType(),
-            sortOrder: currentSortOrder(),
-            useIC: icControl.selectedSegmentIndex == 0
+            timeType: selectedTimeType,
+            sortOrder: selectedSortOrder,
+            useIC: useIC
         )
-        executeSearch(query: query)
+        executeSearch(query: query, date: selectedDate)
     }
 
-    private func executeSearch(query: RouteSearchQuery) {
+    private func executeSearch(query: RouteSearchQuery, date: Date) {
         searchButton.isEnabled = false
-        spinner.startAnimating()
-        RouteSearchService.shared.searchRoutes(query: query, date: selectedDate) { [weak self] result in
+        searchSpinner.startAnimating()
+        RouteSearchService.shared.searchRoutes(query: query, date: date) { [weak self] result in
             guard let self = self else { return }
             self.searchButton.isEnabled = true
-            self.spinner.stopAnimating()
+            self.searchSpinner.stopAnimating()
             switch result {
             case .success(let routes):
                 AppStore.shared.addRecentRoute(query)
-                self.reloadHistory()
-                let vc = RouteResultsViewController(query: query, routes: routes)
+                self.listTableView.reloadData()
+                let vc = RouteResultsViewController(query: query, searchDate: date, routes: routes)
                 self.navigationController?.pushViewController(vc, animated: true)
             case .failure(let err):
                 self.showAlert(title: "検索エラー", message: err.localizedDescription)
@@ -390,107 +815,79 @@ final class RouteSearchViewController: UIViewController, UITextFieldDelegate {
         }
     }
 
-    private func reloadHistory() {
-        historyStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let items = AppStore.shared.recentRoutes
-        historyTitle.isHidden = items.isEmpty
-        for (idx, q) in items.prefix(8).enumerated() {
-            let btn = UIButton(type: .system)
-            let viaText = q.via.isEmpty ? "" : "（経由: \(q.via)）"
-            btn.setTitle("\(q.from)  →  \(q.to)\(viaText)", for: .normal)
-            btn.contentHorizontalAlignment = .left
-            btn.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .medium)
-            btn.backgroundColor = Theme.surface
-            btn.setTitleColor(Theme.textPrimary, for: .normal)
-            btn.layer.cornerRadius = 8
-            btn.layer.borderWidth = 1
-            btn.layer.borderColor = Theme.separator.cgColor
-            btn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
-            btn.tag = idx
-            btn.addTarget(self, action: #selector(historyTapped(_:)), for: .touchUpInside)
-            historyStack.addArrangedSubview(btn)
-        }
-    }
-
-    @objc private func historyTapped(_ sender: UIButton) {
-        let items = AppStore.shared.recentRoutes
-        guard sender.tag >= 0 && sender.tag < items.count else { return }
-        let q = items[sender.tag]
-        fromField.text = q.from
-        toField.text = q.to
-        viaField.text = q.via
-        executeSearch(query: q)
-    }
-
     private func showAlert(title: String, message: String) {
         let ac = UIAlertController(title: title, message: message, preferredStyle: .alert)
         ac.addAction(UIAlertAction(title: "OK", style: .default))
         present(ac, animated: true)
     }
-}
 
-final class RouteResultsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
-    private let query: RouteSearchQuery
-    private let routes: [RouteResult]
-    private let tableView = UITableView(frame: .zero, style: .plain)
-
-    init(query: RouteSearchQuery, routes: [RouteResult]) {
-        self.query = query
-        self.routes = routes
-        super.init(nibName: nil, bundle: nil)
-        hidesBottomBarWhenPushed = true
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "\(query.from) → \(query.to)"
-        view.backgroundColor = Theme.background
-
-        tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.backgroundColor = Theme.background
-        tableView.separatorStyle = .none
-        tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 112
-        tableView.register(RouteSummaryCell.self, forCellReuseIdentifier: RouteSummaryCell.reuseId)
-        view.addSubview(tableView)
-
-        NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        ])
-    }
-
+    // MARK: - Favorites & History TableView
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        return routes.count
+        if activeTab == .favorites { return AppStore.shared.favoriteRoutes.count }
+        if activeTab == .history { return AppStore.shared.recentRoutes.count }
+        return 0
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: RouteSummaryCell.reuseId, for: indexPath) as! RouteSummaryCell
-        cell.configure(with: routes[indexPath.row], useIC: query.useIC)
+        let cell = tableView.dequeueReusableCell(withIdentifier: RouteListCardCell.reuseId, for: indexPath) as! RouteListCardCell
+        if activeTab == .favorites {
+            let fav = AppStore.shared.favoriteRoutes[indexPath.row]
+            cell.configure(from: fav.from, to: fav.to, via: fav.via, subtitle: fav.lineSummary.isEmpty ? "現在時刻で出発検索" : fav.lineSummary, buttonTitle: "今すぐGO！")
+            cell.onQuickGo = { [weak self] in
+                let q = RouteSearchQuery(from: fav.from, to: fav.to, via: fav.via, timeType: .departure, sortOrder: fav.sortOrder, useIC: fav.useIC)
+                self?.executeSearch(query: q, date: Date())
+            }
+        } else {
+            let item = AppStore.shared.recentRoutes[indexPath.row]
+            let sub = "\(item.sortOrder.title) ・ \(item.useIC ? "IC優先" : "きっぷ優先")"
+            cell.configure(from: item.from, to: item.to, via: item.via, subtitle: sub, buttonTitle: "今すぐGO！")
+            cell.onQuickGo = { [weak self] in
+                let q = RouteSearchQuery(from: item.from, to: item.to, via: item.via, timeType: .departure, sortOrder: item.sortOrder, useIC: item.useIC)
+                self?.executeSearch(query: q, date: Date())
+            }
+        }
         return cell
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let vc = RouteDetailViewController(query: query, route: routes[indexPath.row])
-        navigationController?.pushViewController(vc, animated: true)
+        if activeTab == .favorites {
+            let fav = AppStore.shared.favoriteRoutes[indexPath.row]
+            let q = RouteSearchQuery(from: fav.from, to: fav.to, via: fav.via, timeType: .departure, sortOrder: fav.sortOrder, useIC: fav.useIC)
+            executeSearch(query: q, date: Date())
+        } else if activeTab == .history {
+            let item = AppStore.shared.recentRoutes[indexPath.row]
+            fromField.text = item.from
+            toField.text = item.to
+            if !item.via.isEmpty {
+                isViaExpanded = true
+                viaRowContainer.isHidden = false
+                viaField.text = item.via
+                addViaButton.setTitle("－ 経由駅を閉じる", for: .normal)
+            }
+            switchTab(to: .search, animated: true)
+        }
+    }
+
+    func tableView(_ tableView: UITableView, commit editingStyle: UITableViewCell.EditingStyle, forRowAt indexPath: IndexPath) {
+        guard editingStyle == .delete else { return }
+        if activeTab == .favorites {
+            AppStore.shared.removeFavoriteRoute(at: indexPath.row)
+        } else if activeTab == .history {
+            AppStore.shared.removeRecentRoute(at: indexPath.row)
+        }
+        reloadList()
     }
 }
 
-final class RouteSummaryCell: UITableViewCell {
-    static let reuseId = "RouteSummaryCell"
+final class RouteListCardCell: UITableViewCell {
+    static let reuseId = "RouteListCardCell"
+    var onQuickGo: (() -> Void)?
 
     private let card = UIView()
-    private let headerLabel = UILabel()
-    private let timeLabel = UILabel()
-    private let metaLabel = UILabel()
-    private let linesLabel = UILabel()
+    private let routeLabel = UILabel()
+    private let subLabel = UILabel()
+    private let goButton = UIButton(type: .system)
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -498,250 +895,68 @@ final class RouteSummaryCell: UITableViewCell {
         backgroundColor = .clear
         contentView.backgroundColor = .clear
 
-        card.layer.cornerRadius = 10
-        card.layer.borderWidth = 1
+        card.layer.cornerRadius = 12
+        card.layer.borderWidth = 0.5
         card.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(card)
 
-        let stack = UIStackView(arrangedSubviews: [headerLabel, timeLabel, metaLabel, linesLabel])
-        stack.axis = .vertical
-        stack.spacing = 5
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack)
+        routeLabel.font = UIFont.boldSystemFont(ofSize: 15)
+        routeLabel.numberOfLines = 1
+        routeLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        headerLabel.font = UIFont.boldSystemFont(ofSize: 12)
-        timeLabel.font = UIFont.boldSystemFont(ofSize: 18)
-        metaLabel.font = UIFont.systemFont(ofSize: 13, weight: .medium)
-        linesLabel.font = UIFont.systemFont(ofSize: 12)
-        linesLabel.numberOfLines = 2
+        subLabel.font = UIFont.systemFont(ofSize: 12)
+        subLabel.numberOfLines = 2
+        subLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        goButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 12)
+        goButton.setTitleColor(.white, for: .normal)
+        goButton.backgroundColor = Theme.jrPrimary
+        goButton.layer.cornerRadius = 15
+        goButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        goButton.translatesAutoresizingMaskIntoConstraints = false
+        goButton.addTarget(self, action: #selector(goTapped), for: .touchUpInside)
+
+        card.addSubview(routeLabel)
+        card.addSubview(subLabel)
+        card.addSubview(goButton)
 
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -10),
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -12),
             card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
 
-            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
-            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10)
+            routeLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            routeLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            routeLabel.trailingAnchor.constraint(lessThanOrEqualTo: goButton.leadingAnchor, constant: -8),
+
+            subLabel.topAnchor.constraint(equalTo: routeLabel.bottomAnchor, constant: 4),
+            subLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            subLabel.trailingAnchor.constraint(lessThanOrEqualTo: goButton.leadingAnchor, constant: -8),
+            subLabel.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
+
+            goButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+            goButton.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            goButton.heightAnchor.constraint(equalToConstant: 30)
         ])
+        goButton.setContentHuggingPriority(.required, for: .horizontal)
+        goButton.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(with route: RouteResult, useIC: Bool) {
+    func configure(from: String, to: String, via: String, subtitle: String, buttonTitle: String) {
         card.backgroundColor = Theme.surface
         card.layer.borderColor = Theme.separator.cgColor
-
-        var tags: [String] = ["ルート\(route.index)"]
-        if route.isFast { tags.append("【早】") }
-        if route.isCheap { tags.append("【安】") }
-        if route.isEasy { tags.append("【楽】") }
-        headerLabel.text = tags.joined(separator: " ")
-        headerLabel.textColor = Theme.accent
-
-        timeLabel.text = "\(route.departureTime) → \(route.arrivalTime)（\(route.totalTime)）"
-        timeLabel.textColor = Theme.textPrimary
-
-        let fareLabel = useIC ? "IC" : "きっぷ"
-        let distText = route.distance.isEmpty ? "" : "  •  \(route.distance)"
-        metaLabel.text = "乗換 \(route.transferCount)回  •  \(fareLabel) \(route.totalPrice)\(distText)"
-        metaLabel.textColor = Theme.textPrimary
-
-        let railNames = route.legs.map { $0.lineName }.filter { !$0.isEmpty }
-        linesLabel.text = railNames.joined(separator: " → ")
-        linesLabel.textColor = Theme.textSecondary
-    }
-}
-
-final class RouteDetailViewController: UIViewController {
-    private let query: RouteSearchQuery
-    private let route: RouteResult
-    private let scrollView = UIScrollView()
-    private let stackView = UIStackView()
-
-    init(query: RouteSearchQuery, route: RouteResult) {
-        self.query = query
-        self.route = route
-        super.init(nibName: nil, bundle: nil)
-        hidesBottomBarWhenPushed = true
+        let viaStr = via.isEmpty ? "" : "（経由: \(via)）"
+        routeLabel.text = "\(from)  →  \(to)\(viaStr)"
+        routeLabel.textColor = Theme.isDark ? Theme.textPrimary : Theme.jrSlate
+        subLabel.text = subtitle
+        subLabel.textColor = Theme.textSecondary
+        goButton.setTitle(buttonTitle, for: .normal)
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "ルート\(route.index) 詳細"
-        view.backgroundColor = Theme.background
-
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scrollView)
-
-        stackView.axis = .vertical
-        stackView.spacing = 10
-        stackView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.addSubview(stackView)
-
-        NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            stackView.topAnchor.constraint(equalTo: scrollView.topAnchor, constant: 12),
-            stackView.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: 12),
-            stackView.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -12),
-            stackView.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -24),
-            stackView.widthAnchor.constraint(equalTo: scrollView.widthAnchor, constant: -24)
-        ])
-
-        renderRoute()
-    }
-
-    private func renderRoute() {
-        // Summary card
-        let sumCard = makeCard()
-        let sumStack = UIStackView()
-        sumStack.axis = .vertical
-        sumStack.spacing = 4
-        sumStack.translatesAutoresizingMaskIntoConstraints = false
-        sumCard.addSubview(sumStack)
-
-        let titleLbl = UILabel()
-        titleLbl.font = UIFont.boldSystemFont(ofSize: 18)
-        titleLbl.textColor = Theme.textPrimary
-        titleLbl.text = "\(route.departureTime) → \(route.arrivalTime)（\(route.totalTime)）"
-
-        let subLbl = UILabel()
-        subLbl.font = UIFont.systemFont(ofSize: 14, weight: .medium)
-        subLbl.textColor = Theme.accent
-        subLbl.text = "運賃 \(route.totalPrice)  •  乗換 \(route.transferCount)回  •  \(route.distance)"
-
-        sumStack.addArrangedSubview(titleLbl)
-        sumStack.addArrangedSubview(subLbl)
-
-        if !route.commuterPasses.isEmpty {
-            let passLbl = UILabel()
-            passLbl.font = UIFont.systemFont(ofSize: 12)
-            passLbl.textColor = Theme.textSecondary
-            passLbl.numberOfLines = 0
-            let passText = route.commuterPasses.map { "\($0.months): \($0.price)" }.joined(separator: " / ")
-            passLbl.text = "定期代目安: \(passText)"
-            sumStack.addArrangedSubview(passLbl)
-        }
-
-        pin(sumStack, in: sumCard, inset: 12)
-        stackView.addArrangedSubview(sumCard)
-
-        // Each leg card
-        for (idx, leg) in route.legs.enumerated() {
-            let card = makeCard()
-            let v = UIStackView()
-            v.axis = .vertical
-            v.spacing = 6
-            v.translatesAutoresizingMaskIntoConstraints = false
-            card.addSubview(v)
-
-            let depRow = UILabel()
-            depRow.font = UIFont.boldSystemFont(ofSize: 15)
-            depRow.textColor = Theme.textPrimary
-            let depPlat = leg.departurePlatform.isEmpty ? "" : " [\(leg.departurePlatform)発]"
-            depRow.text = "● \(leg.departureTime)  \(leg.fromStation)\(depPlat)"
-            v.addArrangedSubview(depRow)
-
-            // Line strip
-            let lineBox = UIView()
-            lineBox.backgroundColor = Theme.surfaceSecondary
-            lineBox.layer.cornerRadius = 6
-
-            let stripe = UIView()
-            stripe.backgroundColor = leg.isWalk ? UIColor.gray : Theme.lineColor(forCode: "", name: leg.lineName)
-            stripe.layer.cornerRadius = 2
-            stripe.translatesAutoresizingMaskIntoConstraints = false
-
-            let lineStack = UIStackView()
-            lineStack.axis = .vertical
-            lineStack.spacing = 3
-            lineStack.translatesAutoresizingMaskIntoConstraints = false
-
-            let railLbl = UILabel()
-            railLbl.font = UIFont.boldSystemFont(ofSize: 14)
-            railLbl.textColor = Theme.textPrimary
-            railLbl.numberOfLines = 0
-            let destPart = leg.destination.isEmpty ? "" : "（\(leg.destination)）"
-            railLbl.text = "\(leg.lineName)\(destPart)"
-            lineStack.addArrangedSubview(railLbl)
-
-            var detailParts: [String] = []
-            if !leg.fareText.isEmpty { detailParts.append("運賃 \(leg.fareText)") }
-            if !leg.expFareText.isEmpty { detailParts.append(leg.expFareText) }
-            if !leg.walkNote.isEmpty { detailParts.append("乗車位置: \(leg.walkNote)") }
-            if !leg.stops.isEmpty { detailParts.append("途中停車 \(leg.stops.count)駅") }
-            if !detailParts.isEmpty {
-                let meta = UILabel()
-                meta.font = UIFont.systemFont(ofSize: 12)
-                meta.textColor = Theme.textSecondary
-                meta.numberOfLines = 0
-                meta.text = detailParts.joined(separator: "  •  ")
-                lineStack.addArrangedSubview(meta)
-            }
-
-            if !leg.stops.isEmpty {
-                let stopsText = leg.stops.map { s in
-                    s.departureTime.isEmpty ? s.name : "\(s.departureTime) \(s.name)"
-                }.joined(separator: " → ")
-                let stopsLbl = UILabel()
-                stopsLbl.font = UIFont.systemFont(ofSize: 11)
-                stopsLbl.textColor = Theme.textSecondary
-                stopsLbl.numberOfLines = 0
-                stopsLbl.text = "停車駅: \(stopsText)"
-                lineStack.addArrangedSubview(stopsLbl)
-            }
-
-            lineBox.addSubview(stripe)
-            lineBox.addSubview(lineStack)
-            NSLayoutConstraint.activate([
-                stripe.leadingAnchor.constraint(equalTo: lineBox.leadingAnchor, constant: 8),
-                stripe.topAnchor.constraint(equalTo: lineBox.topAnchor, constant: 8),
-                stripe.bottomAnchor.constraint(equalTo: lineBox.bottomAnchor, constant: -8),
-                stripe.widthAnchor.constraint(equalToConstant: 4),
-
-                lineStack.leadingAnchor.constraint(equalTo: stripe.trailingAnchor, constant: 8),
-                lineStack.trailingAnchor.constraint(equalTo: lineBox.trailingAnchor, constant: -8),
-                lineStack.topAnchor.constraint(equalTo: lineBox.topAnchor, constant: 8),
-                lineStack.bottomAnchor.constraint(equalTo: lineBox.bottomAnchor, constant: -8)
-            ])
-            v.addArrangedSubview(lineBox)
-
-            let arrRow = UILabel()
-            arrRow.font = UIFont.boldSystemFont(ofSize: 15)
-            arrRow.textColor = (idx == route.legs.count - 1) ? Theme.accent : Theme.textPrimary
-            let arrPlat = leg.arrivalPlatform.isEmpty ? "" : " [\(leg.arrivalPlatform)着]"
-            let marker = (idx == route.legs.count - 1) ? "■" : "○"
-            arrRow.text = "\(marker) \(leg.arrivalTime)  \(leg.toStation)\(arrPlat)"
-            v.addArrangedSubview(arrRow)
-
-            pin(v, in: card, inset: 12)
-            stackView.addArrangedSubview(card)
-        }
-    }
-
-    private func makeCard() -> UIView {
-        let v = UIView()
-        v.backgroundColor = Theme.surface
-        v.layer.cornerRadius = 10
-        v.layer.borderWidth = 1
-        v.layer.borderColor = Theme.separator.cgColor
-        return v
-    }
-
-    private func pin(_ child: UIView, in parent: UIView, inset: CGFloat) {
-        NSLayoutConstraint.activate([
-            child.topAnchor.constraint(equalTo: parent.topAnchor, constant: inset),
-            child.leadingAnchor.constraint(equalTo: parent.leadingAnchor, constant: inset),
-            child.trailingAnchor.constraint(equalTo: parent.trailingAnchor, constant: -inset),
-            child.bottomAnchor.constraint(equalTo: parent.bottomAnchor, constant: -inset)
-        ])
+    @objc private func goTapped() {
+        onQuickGo?()
     }
 }

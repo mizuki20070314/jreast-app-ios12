@@ -8,6 +8,7 @@ final class AppStore {
     private let favLinesKey = "jreast.favoriteLineIds"
     private let myStationsKey = "jreast.myStations"
     private let recentRoutesKey = "jreast.recentRoutes"
+    private let favoriteRoutesKey = "jreast.favoriteRoutes"
     private let autoRefreshKey = "jreast.autoRefreshSeconds"
 
     static let majorStations: [StationInfo] = [
@@ -111,6 +112,52 @@ final class AppStore {
         recentRoutes = list
     }
 
+    // MARK: - Favorite Routes (よく見る検索)
+    var favoriteRoutes: [FavoriteRouteItem] {
+        get {
+            guard let data = defaults.data(forKey: favoriteRoutesKey),
+                  let list = try? JSONDecoder().decode([FavoriteRouteItem].self, from: data) else {
+                return []
+            }
+            return list
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: favoriteRoutesKey)
+                NotificationCenter.default.post(name: AppStore.favoritesDidChangeNotification, object: nil)
+            }
+        }
+    }
+
+    func isFavoriteRoute(from: String, to: String, via: String) -> Bool {
+        return favoriteRoutes.contains(where: { $0.from == from && $0.to == to && $0.via == via })
+    }
+
+    func toggleFavoriteRoute(_ item: FavoriteRouteItem) {
+        var list = favoriteRoutes
+        if let idx = list.firstIndex(where: { $0.from == item.from && $0.to == item.to && $0.via == item.via }) {
+            list.remove(at: idx)
+        } else {
+            list.insert(item, at: 0)
+            if list.count > 10 { list = Array(list.prefix(10)) }
+        }
+        favoriteRoutes = list
+    }
+
+    func removeFavoriteRoute(at index: Int) {
+        var list = favoriteRoutes
+        guard index >= 0 && index < list.count else { return }
+        list.remove(at: index)
+        favoriteRoutes = list
+    }
+
+    func removeRecentRoute(at index: Int) {
+        var list = recentRoutes
+        guard index >= 0 && index < list.count else { return }
+        list.remove(at: index)
+        recentRoutes = list
+    }
+
     func clearHistory() {
         recentRoutes = []
     }
@@ -118,5 +165,6 @@ final class AppStore {
     func clearAllFavorites() {
         favoriteLineIds = []
         myStations = []
+        favoriteRoutes = []
     }
 }

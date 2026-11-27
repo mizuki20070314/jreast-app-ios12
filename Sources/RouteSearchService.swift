@@ -164,6 +164,12 @@ final class RouteSearchService {
                             }
                         }
 
+                        var lineColorHex: String? = nil
+                        if let accessInfo = cur["accessInfo"] as? [String: Any],
+                           let hex = accessInfo["color"] as? String, !hex.isEmpty {
+                            lineColorHex = hex
+                        }
+
                         let isWalk = railFull.contains("徒歩")
                         legs.append(RouteLeg(
                             fromStation: fromSt,
@@ -178,6 +184,7 @@ final class RouteSearchService {
                             expFareText: expFareText,
                             isWalk: isWalk,
                             walkNote: walkNote,
+                            lineColorHex: lineColorHex,
                             stops: stops
                         ))
                     }

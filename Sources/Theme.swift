@@ -28,17 +28,26 @@ final class Theme {
 
     static var isDark: Bool { mode == .dark }
 
-    // Brand colors
+    // Brand colors (aligned with official JR East Android palette)
     static let jrGreen = UIColor(hex: 0x00833E)
+    static let jrPrimary = UIColor(hex: 0x58A573)
     static let jrAccentGreen = UIColor(hex: 0x58A573)
     static let jrSlate = UIColor(hex: 0x34525F)
     static let jrDeepSlate = UIColor(hex: 0x224652)
+    static let jrPrimaryAccent = UIColor(hex: 0x667984)
+    static let jrCardBg = UIColor(hex: 0xEFEFF4)
+    static let jrCardSecondary = UIColor(hex: 0xF9F9FD)
+
+    // Route badge colors (Fast / Cheap / Easy)
+    static let badgeFast = UIColor(hex: 0x1D9EBF)
+    static let badgeCheap = UIColor(hex: 0xE19F37)
+    static let badgeEasy = UIColor(hex: 0x58A573)
 
     // Semantic status colors
-    static let statusNormal = UIColor(hex: 0x00833E)
-    static let statusDelay = UIColor(hex: 0xD98A1B)
-    static let statusSuspend = UIColor(hex: 0xD93B52)
-    static let statusInfo = UIColor(hex: 0x1D8DB0)
+    static let statusNormal = UIColor(hex: 0x58A573)
+    static let statusDelay = UIColor(hex: 0xE19F37)
+    static let statusSuspend = UIColor(hex: 0xE3596E)
+    static let statusInfo = UIColor(hex: 0x1D9EBF)
 
     // Dynamic palette
     static var background: UIColor { isDark ? UIColor(hex: 0x12191D) : UIColor(hex: 0xEFF2F5) }
@@ -102,6 +111,12 @@ extension UIColor {
         let g = CGFloat((hex & 0x00FF00) >> 8) / 255.0
         let b = CGFloat(hex & 0x0000FF) / 255.0
         self.init(red: r, green: g, blue: b, alpha: alpha)
+    }
+
+    convenience init?(hexString: String) {
+        let cleaned = hexString.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        guard cleaned.count == 6, let val = UInt32(cleaned, radix: 16) else { return nil }
+        self.init(hex: val)
     }
 }
 

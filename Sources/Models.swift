@@ -241,7 +241,17 @@ struct RouteLeg {
     let expFareText: String
     let isWalk: Bool
     let walkNote: String
+    let lineColorHex: String?
     let stops: [RouteStop]
+}
+
+struct FavoriteRouteItem: Codable, Equatable {
+    let from: String
+    let to: String
+    let via: String
+    let lineSummary: String
+    let useIC: Bool
+    let sortOrder: RouteSortOrder
 }
 
 struct RouteResult {
