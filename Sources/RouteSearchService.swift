@@ -112,6 +112,7 @@ final class RouteSearchService {
 
                 var legs: [RouteLeg] = []
                 if let edges = feature["edgeInfoList"] as? [[String: Any]], edges.count >= 2 {
+                    var seenFareGroups = Set<String>()
                     for i in 0..<(edges.count - 1) {
                         let cur = edges[i]
                         let nxt = edges[i + 1]
@@ -145,7 +146,25 @@ final class RouteSearchService {
                         var expFareText = ""
                         if let priceInfo = cur["priceInfo"] as? [String: Any] {
                             if let p = priceInfo["price"] as? String, !p.isEmpty, p != "0" {
-                                fareText = "\(p)円"
+                                let groupKey = priceInfo["edgeGroup"] as? String ?? ""
+                                if !groupKey.isEmpty {
+                                    if !seenFareGroups.contains(groupKey) {
+                                        seenFareGroups.insert(groupKey)
+                                        let parts = groupKey.components(separatedBy: "_")
+                                        if parts.count == 2, let gStart = Int(parts[0]), let gEnd = Int(parts[1]), gStart < gEnd {
+                                            let endIdx = min(gEnd + 1, edges.count - 1)
+                                            let rawStart = edges[gStart]["stationName"] as? String ?? fromSt
+                                            let rawEnd = edges[endIdx]["stationName"] as? String ?? toSt
+                                            let cleanStart = rawStart.components(separatedBy: "(").first ?? rawStart
+                                            let cleanEnd = rawEnd.components(separatedBy: "(").first ?? rawEnd
+                                            fareText = "通し運賃 \(p)円（\(cleanStart)〜\(cleanEnd)）"
+                                        } else {
+                                            fareText = "運賃 \(p)円"
+                                        }
+                                    }
+                                } else {
+                                    fareText = "運賃 \(p)円"
+                                }
                             }
                             if let ep = priceInfo["expPrice"] as? String, !ep.isEmpty, ep != "0" {
                                 let expType = priceInfo["expType"] as? String ?? "特急料金"
