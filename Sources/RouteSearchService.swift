@@ -171,6 +171,7 @@ final class RouteSearchService {
                         }
 
                         let isWalk = railFull.contains("徒歩")
+                        let isFirstStation = cur["firstStation"] as? Bool ?? false
                         legs.append(RouteLeg(
                             fromStation: fromSt,
                             toStation: toSt,
@@ -183,6 +184,7 @@ final class RouteSearchService {
                             fareText: fareText,
                             expFareText: expFareText,
                             isWalk: isWalk,
+                            isFirstStation: isFirstStation,
                             walkNote: walkNote,
                             lineColorHex: lineColorHex,
                             stops: stops

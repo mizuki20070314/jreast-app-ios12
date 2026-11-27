@@ -38,10 +38,11 @@ final class Theme {
     static let jrCardBg = UIColor(hex: 0xEFEFF4)
     static let jrCardSecondary = UIColor(hex: 0xF9F9FD)
 
-    // Route badge colors (Fast / Cheap / Easy)
-    static let badgeFast = UIColor(hex: 0x1D9EBF)
-    static let badgeCheap = UIColor(hex: 0xE19F37)
+    // Route badge colors (Fast / Cheap / Easy / First Station)
+    static let badgeFast = UIColor(hex: 0x3BA6D9)
+    static let badgeCheap = UIColor(hex: 0xF0A218)
     static let badgeEasy = UIColor(hex: 0x58A573)
+    static let badgeFirstStation = UIColor(hex: 0x7CC9F7)
 
     // Semantic status colors
     static let statusNormal = UIColor(hex: 0x58A573)
@@ -49,17 +50,47 @@ final class Theme {
     static let statusSuspend = UIColor(hex: 0xE3596E)
     static let statusInfo = UIColor(hex: 0x1D9EBF)
 
-    // Dynamic palette
-    static var background: UIColor { isDark ? UIColor(hex: 0x12191D) : UIColor(hex: 0xEFF2F5) }
-    static var surface: UIColor { isDark ? UIColor(hex: 0x1B262C) : UIColor(hex: 0xFFFFFF) }
-    static var surfaceSecondary: UIColor { isDark ? UIColor(hex: 0x24333B) : UIColor(hex: 0xF5F7FA) }
-    static var navBarBackground: UIColor { isDark ? UIColor(hex: 0x162621) : jrGreen }
-    static var tabBarBackground: UIColor { isDark ? UIColor(hex: 0x172126) : UIColor(hex: 0xFFFFFF) }
-    static var textPrimary: UIColor { isDark ? UIColor(hex: 0xF2F6F8) : UIColor(hex: 0x1C252C) }
-    static var textSecondary: UIColor { isDark ? UIColor(hex: 0x9BB0BC) : UIColor(hex: 0x5A6A75) }
-    static var separator: UIColor { isDark ? UIColor(hex: 0x2D3E47) : UIColor(hex: 0xDCE2E8) }
-    static var accent: UIColor { isDark ? UIColor(hex: 0x5EC286) : jrGreen }
-    static var inputBackground: UIColor { isDark ? UIColor(hex: 0x24333B) : UIColor(hex: 0xF0F3F6) }
+    // Dynamic palette (Dark mode matches true-black Android JR East screenshots)
+    static var background: UIColor { isDark ? UIColor(hex: 0x000000) : UIColor(hex: 0xEFF2F5) }
+    static var surface: UIColor { isDark ? UIColor(hex: 0x0E1012) : UIColor(hex: 0xFFFFFF) }
+    static var surfaceSecondary: UIColor { isDark ? UIColor(hex: 0x1B1F22) : UIColor(hex: 0xF5F7FA) }
+    static var navBarBackground: UIColor { isDark ? UIColor(hex: 0x000000) : jrGreen }
+    static var tabBarBackground: UIColor { isDark ? UIColor(hex: 0x000000) : UIColor(hex: 0xFFFFFF) }
+    static var textPrimary: UIColor { isDark ? UIColor(hex: 0xF5F7F8) : UIColor(hex: 0x1C252C) }
+    static var textSecondary: UIColor { isDark ? UIColor(hex: 0x99ABB5) : UIColor(hex: 0x5A6A75) }
+    static var separator: UIColor { isDark ? UIColor(hex: 0x262B2F) : UIColor(hex: 0xDCE2E8) }
+    static var accent: UIColor { isDark ? UIColor(hex: 0x58A573) : jrGreen }
+    static var inputBackground: UIColor { isDark ? UIColor(hex: 0x1B1F22) : UIColor(hex: 0xF0F3F6) }
+    static var capsuleBackground: UIColor { isDark ? UIColor(hex: 0x2E3033) : UIColor(hex: 0xEAECEF) }
+    static var gridLine: UIColor { isDark ? UIColor(hex: 0x1F2225) : UIColor(hex: 0xE3E8EC) }
+
+    static func lineSymbol(for name: String) -> String {
+        let map: [(String, String)] = [
+            ("山手線", "JY"), ("京浜東北", "JK"), ("根岸線", "JK"),
+            ("中央線快速", "JC"), ("中央特快", "JC"), ("青梅線", "JC"), ("五日市線", "JC"),
+            ("中央・総武", "JB"), ("総武線各駅", "JB"), ("総武本線", "JO"), ("総武快速", "JO"), ("横須賀線", "JO"),
+            ("東海道本線", "CA"), ("東海道線", "JT"), ("上野東京", "JU"), ("宇都宮線", "JU"), ("高崎線", "JU"),
+            ("湘南新宿", "JS"), ("埼京線", "JA"), ("川越線", "JA"),
+            ("常磐線快速", "JJ"), ("常磐線各駅", "JL"), ("常磐線", "JJ"),
+            ("京葉線", "JE"), ("武蔵野線", "JM"), ("南武線", "JN"), ("横浜線", "JH"), ("鶴見線", "JI"),
+            ("御殿場線", "CB"), ("身延線", "CC"), ("飯田線", "CD"), ("武豊線", "CE"), ("中央本線", "CF"),
+            ("銀座線", "G"), ("丸ノ内線", "M"), ("日比谷線", "H"), ("東西線", "T"), ("千代田線", "C"),
+            ("有楽町線", "Y"), ("半蔵門線", "Z"), ("南北線", "N"), ("副都心線", "F"),
+            ("浅草線", "A"), ("三田線", "I"), ("新宿線", "S"), ("大江戸線", "E"),
+            ("京王井の頭", "IN"), ("京王線", "KO"), ("小田急", "OH"), ("東急東横", "TY"), ("田園都市", "DT"),
+            ("新幹線", "新")
+        ]
+        for (key, sym) in map {
+            if name.contains(key) { return sym }
+        }
+        let cleaned = name
+            .replacingOccurrences(of: "ＪＲ", with: "")
+            .replacingOccurrences(of: "JR", with: "")
+            .replacingOccurrences(of: "東京メトロ", with: "")
+            .replacingOccurrences(of: "都営", with: "")
+        if cleaned.count >= 2 { return String(cleaned.prefix(2)) }
+        return cleaned.isEmpty ? "JR" : cleaned
+    }
 
     static func lineColor(forCode code: String, name: String) -> UIColor {
         let upper = code.uppercased()
@@ -166,38 +197,40 @@ enum VectorIcons {
     }
 
     static func routeIcon(size: CGFloat = 24) -> UIImage {
-        return render(size: size) { ctx, rect in
+        // Authentic JR East 3 cascading vertical pill bars icon (matching Android bottom tab)
+        return render(size: size) { _, rect in
             let w = rect.width, h = rect.height
-            ctx.setLineWidth(1.8)
-            ctx.strokeEllipse(in: CGRect(x: w * 0.14, y: h * 0.14, width: w * 0.24, height: w * 0.24))
-            ctx.fillEllipse(in: CGRect(x: w * 0.62, y: h * 0.62, width: w * 0.24, height: w * 0.24))
-
-            let path = UIBezierPath()
-            path.lineWidth = 1.8
-            path.move(to: CGPoint(x: w * 0.38, y: h * 0.26))
-            path.addLine(to: CGPoint(x: w * 0.68, y: h * 0.26))
-            path.addCurve(to: CGPoint(x: w * 0.32, y: h * 0.74),
-                          controlPoint1: CGPoint(x: w * 0.9, y: h * 0.26),
-                          controlPoint2: CGPoint(x: w * 0.1, y: h * 0.74))
-            path.addLine(to: CGPoint(x: w * 0.62, y: h * 0.74))
-            path.stroke()
+            let barW = w * 0.19
+            let r = barW / 2.0
+            let b1 = UIBezierPath(roundedRect: CGRect(x: w * 0.14, y: h * 0.12, width: barW, height: h * 0.56), cornerRadius: r)
+            let b2 = UIBezierPath(roundedRect: CGRect(x: w * 0.41, y: h * 0.24, width: barW, height: h * 0.56), cornerRadius: r)
+            let b3 = UIBezierPath(roundedRect: CGRect(x: w * 0.68, y: h * 0.36, width: barW, height: h * 0.52), cornerRadius: r)
+            b1.fill()
+            b2.fill()
+            b3.fill()
         }
     }
 
     static func stationIcon(size: CGFloat = 24) -> UIImage {
-        return render(size: size) { ctx, rect in
+        // Authentic JR East station building roof + 2 arches icon
+        return render(size: size) { _, rect in
             let w = rect.width, h = rect.height
-            let clock = UIBezierPath(ovalIn: CGRect(x: w * 0.12, y: h * 0.12, width: w * 0.76, height: h * 0.76))
-            clock.lineWidth = 1.8
-            clock.stroke()
-
-            ctx.setLineWidth(1.8)
-            ctx.setLineCap(.round)
-            ctx.move(to: CGPoint(x: w * 0.5, y: h * 0.5))
-            ctx.addLine(to: CGPoint(x: w * 0.5, y: h * 0.26))
-            ctx.move(to: CGPoint(x: w * 0.5, y: h * 0.5))
-            ctx.addLine(to: CGPoint(x: w * 0.68, y: h * 0.58))
-            ctx.strokePath()
+            let building = UIBezierPath()
+            building.move(to: CGPoint(x: w * 0.12, y: h * 0.40))
+            building.addLine(to: CGPoint(x: w * 0.50, y: h * 0.14))
+            building.addLine(to: CGPoint(x: w * 0.88, y: h * 0.40))
+            building.addLine(to: CGPoint(x: w * 0.88, y: h * 0.86))
+            building.addLine(to: CGPoint(x: w * 0.68, y: h * 0.86))
+            building.addLine(to: CGPoint(x: w * 0.68, y: h * 0.62))
+            building.addArc(withCenter: CGPoint(x: w * 0.60, y: h * 0.62), radius: w * 0.08, startAngle: 0, endAngle: .pi, clockwise: false)
+            building.addLine(to: CGPoint(x: w * 0.52, y: h * 0.86))
+            building.addLine(to: CGPoint(x: w * 0.48, y: h * 0.86))
+            building.addLine(to: CGPoint(x: w * 0.48, y: h * 0.62))
+            building.addArc(withCenter: CGPoint(x: w * 0.40, y: h * 0.62), radius: w * 0.08, startAngle: 0, endAngle: .pi, clockwise: false)
+            building.addLine(to: CGPoint(x: w * 0.32, y: h * 0.86))
+            building.addLine(to: CGPoint(x: w * 0.12, y: h * 0.86))
+            building.close()
+            building.fill()
         }
     }
 

@@ -240,6 +240,7 @@ struct RouteLeg {
     let fareText: String
     let expFareText: String
     let isWalk: Bool
+    let isFirstStation: Bool
     let walkNote: String
     let lineColorHex: String?
     let stops: [RouteStop]
