@@ -150,20 +150,10 @@ final class RouteSearchService {
                                 if !groupKey.isEmpty {
                                     if !seenFareGroups.contains(groupKey) {
                                         seenFareGroups.insert(groupKey)
-                                        let parts = groupKey.components(separatedBy: "_")
-                                        if parts.count == 2, let gStart = Int(parts[0]), let gEnd = Int(parts[1]), gStart < gEnd {
-                                            let endIdx = min(gEnd + 1, edges.count - 1)
-                                            let rawStart = edges[gStart]["stationName"] as? String ?? fromSt
-                                            let rawEnd = edges[endIdx]["stationName"] as? String ?? toSt
-                                            let cleanStart = rawStart.components(separatedBy: "(").first ?? rawStart
-                                            let cleanEnd = rawEnd.components(separatedBy: "(").first ?? rawEnd
-                                            fareText = "通し運賃 \(p)円（\(cleanStart)〜\(cleanEnd)）"
-                                        } else {
-                                            fareText = "運賃 \(p)円"
-                                        }
+                                        fareText = "\(p)円"
                                     }
                                 } else {
-                                    fareText = "運賃 \(p)円"
+                                    fareText = "\(p)円"
                                 }
                             }
                             if let ep = priceInfo["expPrice"] as? String, !ep.isEmpty, ep != "0" {

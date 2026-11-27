@@ -771,12 +771,6 @@ final class RouteDetailViewController: UIViewController {
             walkLbl.font = UIFont.boldSystemFont(ofSize: 15)
             walkLbl.textColor = primaryText
             topRow.addArrangedSubview(walkLbl)
-        } else if isArrivalEnd {
-            let arrTag = UILabel()
-            arrTag.text = "  到着  (\(route.totalTime) / \(route.totalPrice))"
-            arrTag.font = UIFont.systemFont(ofSize: 13, weight: .medium)
-            arrTag.textColor = Theme.textSecondary
-            topRow.addArrangedSubview(arrTag)
         }
 
         contentStack.addArrangedSubview(topRow)
@@ -805,7 +799,7 @@ final class RouteDetailViewController: UIViewController {
         return block
     }
 
-    // MARK: - 3-Column Ride Segment Block (Exact Screenshot 2 Layout)
+    // MARK: - 3-Column Ride Segment Block (Exact Match to Screenshot 1 & 2, with On-Track Intermediate Stops)
     private func makeSegmentBlock(leg: RouteLeg, index: Int) -> UIView {
         let block = UIView()
         block.backgroundColor = Theme.isDark ? UIColor.black : UIColor.white
@@ -813,7 +807,26 @@ final class RouteDetailViewController: UIViewController {
         let mutedText = Theme.textSecondary
         let lineColor = resolvedLineColor(for: leg)
 
-        // LEFT COLUMN (Departure top, Arrival bottom — right aligned in 68pt)
+        // Continuous 10pt Vertical Rounded Bar (drawn behind intermediate dots!)
+        let verticalBar = UIView()
+        verticalBar.backgroundColor = lineColor
+        verticalBar.layer.cornerRadius = 5
+        verticalBar.translatesAutoresizingMaskIntoConstraints = false
+        block.addSubview(verticalBar)
+
+        // Square 32x32 Line Code Badge at top of center column
+        let squareBadge = UILabel()
+        squareBadge.text = leg.isWalk ? "歩" : Theme.lineSymbol(for: leg.lineName)
+        squareBadge.font = UIFont.boldSystemFont(ofSize: 15)
+        squareBadge.textColor = .white
+        squareBadge.textAlignment = .center
+        squareBadge.backgroundColor = lineColor
+        squareBadge.layer.cornerRadius = 3
+        squareBadge.clipsToBounds = true
+        squareBadge.translatesAutoresizingMaskIntoConstraints = false
+        block.addSubview(squareBadge)
+
+        // LEFT TOP: Departure time + optional platform box + optional 当駅始発 badge
         let leftTopStack = UIStackView()
         leftTopStack.axis = .vertical
         leftTopStack.alignment = .trailing
@@ -842,41 +855,9 @@ final class RouteDetailViewController: UIViewController {
             firstBadge.heightAnchor.constraint(equalToConstant: 18).isActive = true
             leftTopStack.addArrangedSubview(firstBadge)
         }
+        block.addSubview(leftTopStack)
 
-        let leftBotStack = UIStackView()
-        leftBotStack.axis = .vertical
-        leftBotStack.alignment = .trailing
-        leftBotStack.spacing = 4
-        leftBotStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let arrPlatText = formatPlatformBoxText(leg.arrivalPlatform)
-        if !arrPlatText.isEmpty {
-            leftBotStack.addArrangedSubview(makePlatformBox(arrPlatText, textColor: primaryText))
-        }
-
-        let arrLbl = UILabel()
-        arrLbl.text = leg.arrivalTime
-        arrLbl.font = UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .bold)
-        arrLbl.textColor = primaryText
-        leftBotStack.addArrangedSubview(arrLbl)
-
-        // CENTER COLUMN: 32x32 Square Line Code Badge + 10pt Vertical Rounded Bar
-        let squareBadge = UILabel()
-        squareBadge.text = leg.isWalk ? "歩" : Theme.lineSymbol(for: leg.lineName)
-        squareBadge.font = UIFont.boldSystemFont(ofSize: 15)
-        squareBadge.textColor = .white
-        squareBadge.textAlignment = .center
-        squareBadge.backgroundColor = lineColor
-        squareBadge.layer.cornerRadius = 3
-        squareBadge.clipsToBounds = true
-        squareBadge.translatesAutoresizingMaskIntoConstraints = false
-
-        let verticalBar = UIView()
-        verticalBar.backgroundColor = lineColor
-        verticalBar.layer.cornerRadius = 5
-        verticalBar.translatesAutoresizingMaskIntoConstraints = false
-
-        // RIGHT COLUMN: Line Name, Destination, Fare/Boarding, "N駅目 で降りる ∨"
+        // RIGHT TOP: Line Name + Destination + Optional Boarding Position (NO fare clutter here!)
         let rightTopStack = UIStackView()
         rightTopStack.axis = .vertical
         rightTopStack.spacing = 3
@@ -897,30 +878,29 @@ final class RouteDetailViewController: UIViewController {
             rightTopStack.addArrangedSubview(destLbl)
         }
 
-        var extraMeta: [String] = []
-        if !leg.fareText.isEmpty { extraMeta.append(leg.fareText) }
-        if !leg.expFareText.isEmpty { extraMeta.append(leg.expFareText) }
-        if !leg.walkNote.isEmpty { extraMeta.append(leg.walkNote) }
-        if !extraMeta.isEmpty {
-            let metaLbl = UILabel()
-            metaLbl.text = extraMeta.joined(separator: "  ・  ")
-            metaLbl.font = UIFont.systemFont(ofSize: 12)
-            metaLbl.textColor = Theme.jrPrimary
-            metaLbl.numberOfLines = 0
-            rightTopStack.addArrangedSubview(metaLbl)
+        if !leg.walkNote.isEmpty {
+            let noteLbl = UILabel()
+            noteLbl.text = leg.walkNote
+            noteLbl.font = UIFont.systemFont(ofSize: 12)
+            noteLbl.textColor = Theme.jrPrimary
+            noteLbl.numberOfLines = 0
+            rightTopStack.addArrangedSubview(noteLbl)
         }
+        block.addSubview(rightTopStack)
 
-        // Bottom right: "N駅目 で降りる   ∨" + expandable stops
-        let stopsContainer = UIStackView()
-        stopsContainer.axis = .vertical
-        stopsContainer.spacing = 6
-        stopsContainer.translatesAutoresizingMaskIntoConstraints = false
-
+        // FULL-WIDTH TAPPABLE "N駅目 で降りる   ∨/∧" ROW (so tapping the ∨ triangle always works!)
         let stopCount = leg.stops.count + 1
+        let hasIntermediate = !leg.stops.isEmpty
         let isExpanded = expandedStopLegIndices.contains(index)
 
-        let dropOffBtn = UIButton(type: .system)
-        dropOffBtn.contentHorizontalAlignment = .left
+        let dropOffControl = UIControl()
+        dropOffControl.translatesAutoresizingMaskIntoConstraints = false
+        dropOffControl.tag = index
+        if hasIntermediate {
+            dropOffControl.addTarget(self, action: #selector(toggleStops(_:)), for: .touchUpInside)
+        }
+
+        let dropOffLbl = UILabel()
         let attr = NSMutableAttributedString(string: "\(stopCount)駅目", attributes: [
             .font: UIFont.boldSystemFont(ofSize: 14),
             .foregroundColor: primaryText
@@ -929,54 +909,108 @@ final class RouteDetailViewController: UIViewController {
             .font: UIFont.systemFont(ofSize: 13),
             .foregroundColor: mutedText
         ]))
-        dropOffBtn.setAttributedTitle(attr, for: .normal)
-        dropOffBtn.tag = index
-        dropOffBtn.addTarget(self, action: #selector(toggleStops(_:)), for: .touchUpInside)
+        dropOffLbl.attributedText = attr
+        dropOffLbl.isUserInteractionEnabled = false
+        dropOffLbl.translatesAutoresizingMaskIntoConstraints = false
+        dropOffControl.addSubview(dropOffLbl)
 
         let chevronLbl = UILabel()
-        chevronLbl.text = isExpanded ? "∧" : "∨"
-        chevronLbl.font = UIFont.boldSystemFont(ofSize: 14)
+        chevronLbl.text = hasIntermediate ? (isExpanded ? "∧" : "∨") : ""
+        chevronLbl.font = UIFont.boldSystemFont(ofSize: 15)
         chevronLbl.textColor = mutedText
-        chevronLbl.setContentHuggingPriority(.required, for: .horizontal)
-
-        let dropOffRow = UIStackView(arrangedSubviews: [dropOffBtn, chevronLbl])
-        dropOffRow.axis = .horizontal
-        dropOffRow.alignment = .center
-        stopsContainer.addArrangedSubview(dropOffRow)
-
-        if isExpanded && !leg.stops.isEmpty {
-            let listStack = UIStackView()
-            listStack.axis = .vertical
-            listStack.spacing = 4
-            for st in leg.stops {
-                let stLbl = UILabel()
-                let t = st.departureTime.isEmpty ? "--:--" : st.departureTime
-                stLbl.text = "\(t)  \(st.name)"
-                stLbl.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-                stLbl.textColor = mutedText
-                listStack.addArrangedSubview(stLbl)
-            }
-            stopsContainer.addArrangedSubview(listStack)
-        }
-
-        block.addSubview(leftTopStack)
-        block.addSubview(leftBotStack)
-        block.addSubview(verticalBar)
-        block.addSubview(squareBadge)
-        block.addSubview(rightTopStack)
-        block.addSubview(stopsContainer)
+        chevronLbl.textAlignment = .right
+        chevronLbl.isUserInteractionEnabled = false
+        chevronLbl.translatesAutoresizingMaskIntoConstraints = false
+        dropOffControl.addSubview(chevronLbl)
 
         NSLayoutConstraint.activate([
-            block.heightAnchor.constraint(greaterThanOrEqualToConstant: 122),
+            dropOffControl.heightAnchor.constraint(equalToConstant: 36),
+            dropOffLbl.leadingAnchor.constraint(equalTo: dropOffControl.leadingAnchor),
+            dropOffLbl.centerYAnchor.constraint(equalTo: dropOffControl.centerYAnchor),
+            chevronLbl.trailingAnchor.constraint(equalTo: dropOffControl.trailingAnchor),
+            chevronLbl.centerYAnchor.constraint(equalTo: dropOffControl.centerYAnchor),
+            chevronLbl.widthAnchor.constraint(equalToConstant: 28),
+            dropOffLbl.trailingAnchor.constraint(lessThanOrEqualTo: chevronLbl.leadingAnchor, constant: -6)
+        ])
+        block.addSubview(dropOffControl)
 
+        // INTERMEDIATE STOPS STACK (when expanded: time on left, white dot on colored bar, bold station on right!)
+        let stopsStack = UIStackView()
+        stopsStack.axis = .vertical
+        stopsStack.spacing = 0
+        stopsStack.translatesAutoresizingMaskIntoConstraints = false
+        block.addSubview(stopsStack)
+
+        if isExpanded && hasIntermediate {
+            for st in leg.stops {
+                let row = UIView()
+                row.heightAnchor.constraint(equalToConstant: 38).isActive = true
+
+                let timeLbl = UILabel()
+                timeLbl.text = st.departureTime.isEmpty ? "" : "\(st.departureTime) 発"
+                timeLbl.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+                timeLbl.textColor = mutedText
+                timeLbl.textAlignment = .right
+                timeLbl.translatesAutoresizingMaskIntoConstraints = false
+
+                let whiteDot = UIView()
+                whiteDot.backgroundColor = Theme.isDark ? UIColor.white : UIColor.white
+                whiteDot.layer.cornerRadius = 3.5
+                whiteDot.layer.borderWidth = Theme.isDark ? 0 : 1
+                whiteDot.layer.borderColor = lineColor.cgColor
+                whiteDot.translatesAutoresizingMaskIntoConstraints = false
+
+                let stLbl = UILabel()
+                stLbl.text = st.name
+                stLbl.font = UIFont.boldSystemFont(ofSize: 14)
+                stLbl.textColor = primaryText
+                stLbl.translatesAutoresizingMaskIntoConstraints = false
+
+                row.addSubview(timeLbl)
+                row.addSubview(whiteDot)
+                row.addSubview(stLbl)
+
+                NSLayoutConstraint.activate([
+                    timeLbl.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 4),
+                    timeLbl.widthAnchor.constraint(equalToConstant: 64),
+                    timeLbl.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+
+                    whiteDot.leadingAnchor.constraint(equalTo: timeLbl.trailingAnchor, constant: 20.5),
+                    whiteDot.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                    whiteDot.widthAnchor.constraint(equalToConstant: 7),
+                    whiteDot.heightAnchor.constraint(equalToConstant: 7),
+
+                    stLbl.leadingAnchor.constraint(equalTo: timeLbl.trailingAnchor, constant: 52),
+                    stLbl.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+                    stLbl.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+                ])
+                stopsStack.addArrangedSubview(row)
+            }
+        }
+
+        // LEFT BOTTOM: Arrival platform box + Arrival time
+        let leftBotStack = UIStackView()
+        leftBotStack.axis = .vertical
+        leftBotStack.alignment = .trailing
+        leftBotStack.spacing = 4
+        leftBotStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let arrPlatText = formatPlatformBoxText(leg.arrivalPlatform)
+        if !arrPlatText.isEmpty {
+            leftBotStack.addArrangedSubview(makePlatformBox(arrPlatText, textColor: primaryText))
+        }
+
+        let arrLbl = UILabel()
+        arrLbl.text = leg.arrivalTime
+        arrLbl.font = UIFont.monospacedDigitSystemFont(ofSize: 16, weight: .bold)
+        arrLbl.textColor = primaryText
+        leftBotStack.addArrangedSubview(arrLbl)
+        block.addSubview(leftBotStack)
+
+        NSLayoutConstraint.activate([
             leftTopStack.topAnchor.constraint(equalTo: block.topAnchor, constant: 16),
             leftTopStack.leadingAnchor.constraint(equalTo: block.leadingAnchor, constant: 4),
             leftTopStack.widthAnchor.constraint(equalToConstant: 64),
-
-            leftBotStack.bottomAnchor.constraint(equalTo: block.bottomAnchor, constant: -14),
-            leftBotStack.leadingAnchor.constraint(equalTo: block.leadingAnchor, constant: 4),
-            leftBotStack.widthAnchor.constraint(equalToConstant: 64),
-            leftBotStack.topAnchor.constraint(greaterThanOrEqualTo: leftTopStack.bottomAnchor, constant: 14),
 
             squareBadge.leadingAnchor.constraint(equalTo: leftTopStack.trailingAnchor, constant: 8),
             squareBadge.topAnchor.constraint(equalTo: block.topAnchor, constant: 14),
@@ -992,10 +1026,21 @@ final class RouteDetailViewController: UIViewController {
             rightTopStack.leadingAnchor.constraint(equalTo: squareBadge.trailingAnchor, constant: 12),
             rightTopStack.trailingAnchor.constraint(equalTo: block.trailingAnchor, constant: -14),
 
-            stopsContainer.topAnchor.constraint(greaterThanOrEqualTo: rightTopStack.bottomAnchor, constant: 18),
-            stopsContainer.leadingAnchor.constraint(equalTo: rightTopStack.leadingAnchor),
-            stopsContainer.trailingAnchor.constraint(equalTo: block.trailingAnchor, constant: -14),
-            stopsContainer.bottomAnchor.constraint(equalTo: block.bottomAnchor, constant: -14)
+            dropOffControl.topAnchor.constraint(equalTo: rightTopStack.bottomAnchor, constant: 16),
+            dropOffControl.leadingAnchor.constraint(equalTo: rightTopStack.leadingAnchor),
+            dropOffControl.trailingAnchor.constraint(equalTo: block.trailingAnchor, constant: -14),
+
+            stopsStack.topAnchor.constraint(equalTo: dropOffControl.bottomAnchor, constant: (isExpanded && hasIntermediate) ? 6 : 0),
+            stopsStack.leadingAnchor.constraint(equalTo: block.leadingAnchor),
+            stopsStack.trailingAnchor.constraint(equalTo: block.trailingAnchor),
+
+            leftBotStack.leadingAnchor.constraint(equalTo: block.leadingAnchor, constant: 4),
+            leftBotStack.widthAnchor.constraint(equalToConstant: 64),
+            leftBotStack.topAnchor.constraint(greaterThanOrEqualTo: leftTopStack.bottomAnchor, constant: 12),
+            leftBotStack.topAnchor.constraint(greaterThanOrEqualTo: stopsStack.bottomAnchor, constant: (isExpanded && hasIntermediate) ? 8 : -32),
+            leftBotStack.bottomAnchor.constraint(equalTo: block.bottomAnchor, constant: -14),
+
+            block.heightAnchor.constraint(greaterThanOrEqualToConstant: 122)
         ])
 
         return block
@@ -1020,56 +1065,138 @@ final class RouteDetailViewController: UIViewController {
         return sep
     }
 
+    // MARK: - Footer Summary, "運賃の内訳を見る", and 3 Action Cards (Exact Screenshot 2)
     private func makeFooterSummaryAndRegister() -> UIView {
         let wrap = UIView()
         wrap.backgroundColor = Theme.isDark ? UIColor.black : UIColor.white
+        let primaryText = Theme.isDark ? UIColor.white : Theme.jrSlate
+        let mutedText = Theme.textSecondary
 
         let v = UIStackView()
         v.axis = .vertical
         v.alignment = .center
-        v.spacing = 12
+        v.spacing = 14
         v.translatesAutoresizingMaskIntoConstraints = false
         wrap.addSubview(v)
 
-        var infoParts: [String] = ["運賃 \(route.totalPrice)", "所要時間 \(route.totalTime)", "乗換 \(route.transferCount)回"]
-        if !route.distance.isEmpty { infoParts.append(route.distance) }
-        let metaLbl = UILabel()
-        metaLbl.text = infoParts.joined(separator: "  ・  ")
-        metaLbl.font = UIFont.systemFont(ofSize: 12, weight: .medium)
-        metaLbl.textColor = Theme.textSecondary
-        metaLbl.textAlignment = .center
-        metaLbl.numberOfLines = 0
-        v.addArrangedSubview(metaLbl)
+        // Line 1: "44分  乗換 2回   510円"
+        let line1 = UILabel()
+        line1.textAlignment = .center
+        line1.attributedText = buildSummaryLine1(primary: primaryText, muted: mutedText)
+        v.addArrangedSubview(line1)
 
-        if !route.commuterPasses.isEmpty {
-            let passLbl = UILabel()
-            passLbl.text = "定期代目安: " + route.commuterPasses.map { "\($0.months) \($0.price)" }.joined(separator: " / ")
-            passLbl.font = UIFont.systemFont(ofSize: 11)
-            passLbl.textColor = Theme.textSecondary
-            passLbl.textAlignment = .center
-            passLbl.numberOfLines = 0
-            v.addArrangedSubview(passLbl)
+        // Line 2: "移動距離 27.4 km"
+        if !route.distance.isEmpty {
+            let line2 = UILabel()
+            line2.textAlignment = .center
+            line2.attributedText = buildDistanceLine(distance: route.distance, primary: primaryText, muted: mutedText)
+            v.addArrangedSubview(line2)
         }
 
-        let regBtn = UIButton(type: .system)
+        // Green bold link: "運賃の内訳を見る"
+        let breakdownBtn = UIButton(type: .system)
+        breakdownBtn.setTitle("運賃の内訳を見る", for: .normal)
+        breakdownBtn.titleLabel?.font = UIFont.boldSystemFont(ofSize: 17)
+        breakdownBtn.setTitleColor(Theme.jrPrimary, for: .normal)
+        breakdownBtn.contentEdgeInsets = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
+        breakdownBtn.addTarget(self, action: #selector(openPriceBreakdown), for: .touchUpInside)
+        v.addArrangedSubview(breakdownBtn)
+
+        // 3 Charcoal Action Cards (Screenshot 2: スクショを保存 | よく見る検索に登録 | 定期代を見る)
+        let cardsRow = UIStackView()
+        cardsRow.axis = .horizontal
+        cardsRow.distribution = .fillEqually
+        cardsRow.spacing = 10
+        cardsRow.translatesAutoresizingMaskIntoConstraints = false
+
         let saved = AppStore.shared.isFavoriteRoute(from: query.from, to: query.to, via: query.via)
-        regBtn.setTitle(saved ? "★ よく見る検索に登録済" : "このルートを登録", for: .normal)
-        regBtn.titleLabel?.font = UIFont.boldSystemFont(ofSize: 16)
-        regBtn.setTitleColor(.white, for: .normal)
-        regBtn.backgroundColor = saved ? Theme.jrSlate : Theme.jrPrimary
-        regBtn.layer.cornerRadius = 22
-        regBtn.widthAnchor.constraint(equalToConstant: 224).isActive = true
-        regBtn.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        regBtn.addTarget(self, action: #selector(toggleFavoriteRoute), for: .touchUpInside)
-        v.addArrangedSubview(regBtn)
+        let card1 = makeActionCard(symbol: "📷", title: "スクショ\nを保存", action: #selector(saveScreenshot))
+        let card2 = makeActionCard(symbol: saved ? "★" : "☆", title: saved ? "よく見る検索\n登録済" : "よく見る検索\nに登録", action: #selector(toggleFavoriteRoute))
+        let card3 = makeActionCard(symbol: "🎫", title: "定期代\nを確認", action: #selector(showCommuterPass))
+
+        cardsRow.addArrangedSubview(card1)
+        cardsRow.addArrangedSubview(card2)
+        cardsRow.addArrangedSubview(card3)
+        v.addArrangedSubview(cardsRow)
 
         NSLayoutConstraint.activate([
-            v.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 18),
-            v.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 16),
-            v.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -16),
-            v.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -18)
+            v.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 22),
+            v.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 14),
+            v.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -14),
+            v.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -24),
+
+            cardsRow.widthAnchor.constraint(equalTo: v.widthAnchor),
+            cardsRow.heightAnchor.constraint(equalToConstant: 78)
         ])
         return wrap
+    }
+
+    private func buildSummaryLine1(primary: UIColor, muted: UIColor) -> NSAttributedString {
+        let attr = NSMutableAttributedString()
+        let numAttrs: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedDigitSystemFont(ofSize: 20, weight: .bold), .foregroundColor: primary]
+        let unitAttrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: muted]
+
+        attr.append(NSAttributedString(string: route.totalTime, attributes: numAttrs))
+        attr.append(NSAttributedString(string: "   乗換 ", attributes: unitAttrs))
+        attr.append(NSAttributedString(string: "\(route.transferCount)", attributes: numAttrs))
+        attr.append(NSAttributedString(string: " 回   ", attributes: unitAttrs))
+        let priceDigits = route.totalPrice.replacingOccurrences(of: "円", with: "")
+        attr.append(NSAttributedString(string: priceDigits, attributes: numAttrs))
+        attr.append(NSAttributedString(string: " 円", attributes: unitAttrs))
+        return attr
+    }
+
+    private func buildDistanceLine(distance: String, primary: UIColor, muted: UIColor) -> NSAttributedString {
+        let attr = NSMutableAttributedString(string: "移動距離 ", attributes: [
+            .font: UIFont.systemFont(ofSize: 15, weight: .medium),
+            .foregroundColor: muted
+        ])
+        let num = distance.replacingOccurrences(of: "km", with: "")
+        attr.append(NSAttributedString(string: num, attributes: [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 18, weight: .bold),
+            .foregroundColor: primary
+        ]))
+        attr.append(NSAttributedString(string: " km", attributes: [
+            .font: UIFont.systemFont(ofSize: 15, weight: .medium),
+            .foregroundColor: muted
+        ]))
+        return attr
+    }
+
+    private func makeActionCard(symbol: String, title: String, action: Selector) -> UIControl {
+        let card = UIControl()
+        card.backgroundColor = Theme.isDark ? UIColor(hex: 0x282A2E) : Theme.jrCardBg
+        card.layer.cornerRadius = 8
+        card.addTarget(self, action: action, for: .touchUpInside)
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 4
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let iconLbl = UILabel()
+        iconLbl.text = symbol
+        iconLbl.font = UIFont.systemFont(ofSize: 18)
+
+        let titleLbl = UILabel()
+        titleLbl.text = title
+        titleLbl.font = UIFont.boldSystemFont(ofSize: 11)
+        titleLbl.textColor = Theme.isDark ? UIColor.white : Theme.jrSlate
+        titleLbl.textAlignment = .center
+        titleLbl.numberOfLines = 2
+
+        stack.addArrangedSubview(iconLbl)
+        stack.addArrangedSubview(titleLbl)
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: card.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: card.leadingAnchor, constant: 4),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -4)
+        ])
+        return card
     }
 
     private func cleanStationName(_ name: String) -> String {
@@ -1080,7 +1207,7 @@ final class RouteDetailViewController: UIViewController {
     }
 
     // MARK: - Actions
-    @objc private func toggleStops(_ sender: UIButton) {
+    @objc private func toggleStops(_ sender: UIControl) {
         let idx = sender.tag
         if expandedStopLegIndices.contains(idx) {
             expandedStopLegIndices.remove(idx)
@@ -1088,6 +1215,41 @@ final class RouteDetailViewController: UIViewController {
             expandedStopLegIndices.insert(idx)
         }
         rebuildTimeline()
+    }
+
+    @objc private func openPriceBreakdown() {
+        let modal = PriceBreakdownViewController(route: route)
+        modal.modalPresentationStyle = .overFullScreen
+        modal.modalTransitionStyle = .coverVertical
+        present(modal, animated: true)
+    }
+
+    @objc private func saveScreenshot() {
+        let targetView = timelineStack
+        let size = targetView.bounds.size
+        guard size.width > 0 && size.height > 0 else { return }
+        UIGraphicsBeginImageContextWithOptions(size, true, UIScreen.main.scale)
+        if let ctx = UIGraphicsGetCurrentContext() {
+            targetView.layer.render(in: ctx)
+        }
+        let img = UIGraphicsGetImageFromCurrentImageContext()
+        UIGraphicsEndImageContext()
+        if let img = img {
+            let ac = UIActivityViewController(activityItems: [img], applicationActivities: nil)
+            present(ac, animated: true)
+        }
+    }
+
+    @objc private func showCommuterPass() {
+        let msg: String
+        if route.commuterPasses.isEmpty {
+            msg = "このルートの定期代データはありません。\n片道運賃: \(route.totalPrice)"
+        } else {
+            msg = route.commuterPasses.map { "\($0.months): \($0.price)" }.joined(separator: "\n")
+        }
+        let ac = UIAlertController(title: "定期代目安", message: msg, preferredStyle: .alert)
+        ac.addAction(UIAlertAction(title: "閉じる", style: .default))
+        present(ac, animated: true)
     }
 
     @objc private func toggleFavoriteRoute() {
@@ -1177,5 +1339,251 @@ final class RouteDetailViewController: UIViewController {
         }
         let ac = UIActivityViewController(activityItems: [lines.joined(separator: "\n")], applicationActivities: nil)
         present(ac, animated: true)
+    }
+}
+
+// MARK: - Fare Breakdown Modal (Exact Match to Screenshot 3: 運賃の内訳)
+final class PriceBreakdownViewController: UIViewController {
+    private let route: RouteResult
+
+    init(route: RouteResult) {
+        self.route = route
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(white: 0.0, alpha: 0.55)
+
+        let sheet = UIView()
+        sheet.backgroundColor = Theme.isDark ? UIColor(hex: 0x1E2022) : UIColor.white
+        sheet.layer.cornerRadius = 16
+        if #available(iOS 11.0, *) {
+            sheet.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        }
+        sheet.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(sheet)
+
+        let grabber = UIView()
+        grabber.backgroundColor = Theme.separator
+        grabber.layer.cornerRadius = 2
+        grabber.translatesAutoresizingMaskIntoConstraints = false
+        sheet.addSubview(grabber)
+
+        let titleLbl = UILabel()
+        titleLbl.text = "運賃の内訳"
+        titleLbl.font = UIFont.boldSystemFont(ofSize: 17)
+        titleLbl.textColor = Theme.isDark ? UIColor.white : Theme.jrSlate
+        titleLbl.textAlignment = .center
+        titleLbl.translatesAutoresizingMaskIntoConstraints = false
+        sheet.addSubview(titleLbl)
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setTitle("✕", for: .normal)
+        closeBtn.titleLabel?.font = UIFont.systemFont(ofSize: 22, weight: .light)
+        closeBtn.setTitleColor(Theme.textSecondary, for: .normal)
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+        closeBtn.addTarget(self, action: #selector(closeModal), for: .touchUpInside)
+        sheet.addSubview(closeBtn)
+
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        sheet.addSubview(scroll)
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+
+        let primaryText = Theme.isDark ? UIColor.white : Theme.jrSlate
+        let mutedText = Theme.textSecondary
+
+        for (idx, leg) in route.legs.enumerated() {
+            // Station name above leg
+            stack.addArrangedSubview(makeStationLine(leg.fromStation, mutedText: mutedText, topDivider: idx == 0))
+
+            // Square badge + short vertical bar + Line name + Right fare (only on first leg of each edgeGroup!)
+            let row = UIView()
+            let lineColor = resolvedLineColor(for: leg)
+
+            let sq = UILabel()
+            sq.text = leg.isWalk ? "歩" : Theme.lineSymbol(for: leg.lineName)
+            sq.font = UIFont.boldSystemFont(ofSize: 14)
+            sq.textColor = .white
+            sq.textAlignment = .center
+            sq.backgroundColor = lineColor
+            sq.layer.cornerRadius = 3
+            sq.clipsToBounds = true
+            sq.translatesAutoresizingMaskIntoConstraints = false
+
+            let bar = UIView()
+            bar.backgroundColor = lineColor
+            bar.layer.cornerRadius = 4.5
+            bar.translatesAutoresizingMaskIntoConstraints = false
+
+            let lineLbl = UILabel()
+            lineLbl.text = leg.lineName
+            lineLbl.font = UIFont.boldSystemFont(ofSize: 16)
+            lineLbl.textColor = primaryText
+            lineLbl.numberOfLines = 2
+            lineLbl.translatesAutoresizingMaskIntoConstraints = false
+
+            let fareStack = UIStackView()
+            fareStack.axis = .vertical
+            fareStack.alignment = .trailing
+            fareStack.spacing = 2
+            fareStack.translatesAutoresizingMaskIntoConstraints = false
+
+            if !leg.fareText.isEmpty {
+                let caption = UILabel()
+                caption.text = "運賃"
+                caption.font = UIFont.systemFont(ofSize: 11)
+                caption.textColor = mutedText
+                fareStack.addArrangedSubview(caption)
+
+                let amount = UILabel()
+                amount.text = leg.fareText
+                amount.font = UIFont.monospacedDigitSystemFont(ofSize: 17, weight: .bold)
+                amount.textColor = primaryText
+                fareStack.addArrangedSubview(amount)
+            }
+            if !leg.expFareText.isEmpty {
+                let expLbl = UILabel()
+                expLbl.text = leg.expFareText
+                expLbl.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+                expLbl.textColor = Theme.badgeCheap
+                fareStack.addArrangedSubview(expLbl)
+            }
+
+            row.addSubview(bar)
+            row.addSubview(sq)
+            row.addSubview(lineLbl)
+            row.addSubview(fareStack)
+
+            NSLayoutConstraint.activate([
+                row.heightAnchor.constraint(greaterThanOrEqualToConstant: 72),
+
+                sq.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
+                sq.topAnchor.constraint(equalTo: row.topAnchor, constant: 6),
+                sq.widthAnchor.constraint(equalToConstant: 32),
+                sq.heightAnchor.constraint(equalToConstant: 32),
+
+                bar.centerXAnchor.constraint(equalTo: sq.centerXAnchor),
+                bar.topAnchor.constraint(equalTo: sq.bottomAnchor, constant: -2),
+                bar.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -6),
+                bar.widthAnchor.constraint(equalToConstant: 9),
+
+                lineLbl.leadingAnchor.constraint(equalTo: sq.trailingAnchor, constant: 12),
+                lineLbl.topAnchor.constraint(equalTo: row.topAnchor, constant: 10),
+                lineLbl.trailingAnchor.constraint(lessThanOrEqualTo: fareStack.leadingAnchor, constant: -10),
+
+                fareStack.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -18),
+                fareStack.topAnchor.constraint(equalTo: row.topAnchor, constant: 4)
+            ])
+            stack.addArrangedSubview(row)
+
+            if idx == route.legs.count - 1 {
+                stack.addArrangedSubview(makeStationLine(leg.toStation, mutedText: mutedText, topDivider: false))
+            }
+        }
+
+        // Bottom-right Total ("合計  510円")
+        let totalRow = UIView()
+        let totalStack = UIStackView()
+        totalStack.axis = .vertical
+        totalStack.alignment = .trailing
+        totalStack.spacing = 2
+        totalStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let totCap = UILabel()
+        totCap.text = "合計"
+        totCap.font = UIFont.systemFont(ofSize: 13)
+        totCap.textColor = mutedText
+
+        let totVal = UILabel()
+        totVal.text = route.totalPrice
+        totVal.font = UIFont.monospacedDigitSystemFont(ofSize: 20, weight: .bold)
+        totVal.textColor = primaryText
+
+        totalStack.addArrangedSubview(totCap)
+        totalStack.addArrangedSubview(totVal)
+        totalRow.addSubview(totalStack)
+        NSLayoutConstraint.activate([
+            totalStack.topAnchor.constraint(equalTo: totalRow.topAnchor, constant: 22),
+            totalStack.trailingAnchor.constraint(equalTo: totalRow.trailingAnchor, constant: -18),
+            totalStack.bottomAnchor.constraint(equalTo: totalRow.bottomAnchor, constant: -24)
+        ])
+        stack.addArrangedSubview(totalRow)
+
+        NSLayoutConstraint.activate([
+            sheet.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
+            sheet.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            sheet.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            sheet.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            grabber.topAnchor.constraint(equalTo: sheet.topAnchor, constant: 10),
+            grabber.centerXAnchor.constraint(equalTo: sheet.centerXAnchor),
+            grabber.widthAnchor.constraint(equalToConstant: 36),
+            grabber.heightAnchor.constraint(equalToConstant: 4),
+
+            titleLbl.topAnchor.constraint(equalTo: grabber.bottomAnchor, constant: 14),
+            titleLbl.centerXAnchor.constraint(equalTo: sheet.centerXAnchor),
+
+            closeBtn.centerYAnchor.constraint(equalTo: titleLbl.centerYAnchor),
+            closeBtn.trailingAnchor.constraint(equalTo: sheet.trailingAnchor, constant: -16),
+            closeBtn.widthAnchor.constraint(equalToConstant: 36),
+            closeBtn.heightAnchor.constraint(equalToConstant: 36),
+
+            scroll.topAnchor.constraint(equalTo: titleLbl.bottomAnchor, constant: 16),
+            scroll.leadingAnchor.constraint(equalTo: sheet.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: sheet.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: sheet.bottomAnchor),
+
+            stack.topAnchor.constraint(equalTo: scroll.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            stack.widthAnchor.constraint(equalTo: scroll.widthAnchor)
+        ])
+    }
+
+    private func makeStationLine(_ name: String, mutedText: UIColor, topDivider: Bool) -> UIView {
+        let v = UIView()
+        let cleaned = name.components(separatedBy: "(").first ?? name
+        let lbl = UILabel()
+        lbl.text = cleaned
+        lbl.font = UIFont.boldSystemFont(ofSize: 15)
+        lbl.textColor = mutedText
+        lbl.translatesAutoresizingMaskIntoConstraints = false
+        v.addSubview(lbl)
+
+        let line = UIView()
+        line.backgroundColor = Theme.separator
+        line.isHidden = !topDivider
+        line.translatesAutoresizingMaskIntoConstraints = false
+        v.addSubview(line)
+
+        NSLayoutConstraint.activate([
+            lbl.topAnchor.constraint(equalTo: v.topAnchor, constant: 6),
+            lbl.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 16),
+            lbl.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -4),
+
+            line.leadingAnchor.constraint(equalTo: lbl.trailingAnchor, constant: 12),
+            line.trailingAnchor.constraint(equalTo: v.trailingAnchor),
+            line.centerYAnchor.constraint(equalTo: lbl.centerYAnchor),
+            line.heightAnchor.constraint(equalToConstant: 0.5)
+        ])
+        return v
+    }
+
+    @objc private func closeModal() {
+        dismiss(animated: true)
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        return .lightContent
     }
 }
